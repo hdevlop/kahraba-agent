@@ -1,0 +1,14 @@
+{
+  "//": "The browser half (what apps import). The agent itself is bundled by bun build.",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "rootDir": "src",
+    "outDir": "dist",
+    "noEmit": false,
+    "types": []
+  },
+  "include": [],
+  "files": ["src/client.ts"]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "@hdevlop/espagent",
+  "version": "0.1.0",
+  "description": "A local agent that connects simulated ESP32 boards (@hdevlop/esp32-wasm) to the real network: real WiFi scans, the sketch's web server on a real port, real TCP and UDP",
+  "type": "module",
+  "license": "MIT",
+  "main": "./dist/client.js",
+  "types": "./dist/client.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/client.d.ts",
+      "import": "./dist/client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "espagent": "./dist/cli.js"
+  },
+  "files": ["dist", "README.md", "LICENSE"],
+  "scripts": {
+    "start": "bun src/cli.ts",
+    "desktop": "bun src/desktop/main.ts --portable",
+    "build": "tsc -p tsconfig.build.json && bun build src/cli.ts --target bun --outfile dist/cli.js",
+    "compile": "bun scripts/compile.ts",
+    "icon": "bun scripts/make-icon.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@hdevlop/esp32-wasm": "^0.3.0",
+    "@types/bun": "latest",
+    "qrcode-generator": "^2.0.4",
+    "typescript": "^5.9.0"
+  },
+  "keywords": ["esp32", "arduino", "simulator", "agent", "wifi", "bridge"]
+}

@@ -1,0 +1,134 @@
+/**
+ * What the agent and the page say to each other over one WebSocket. Control messages are JSON
+ * text frames; bytes travel in binary frames (see encodeTcp, encodeUdp). Shared by the agent
+ * and the browser client, so nothing here may use Node or Bun APIs.
+ */
+
+export const DEFAULT_PORT = 47321;
+export const PROTOCOL_VERSION = 1;
+/** WebSocket close code: the person at the computer denied or revoked this page; do not retry. */
+export const CLOSE_DENIED = 4003;
+
+/** A WiFi network the computer can see. */
+export interface ScannedNetwork {
+  readonly ssid: string;
+  readonly bssid?: string;
+  /** dBm. */
+  readonly rssi: number;
+  readonly channel?: number;
+  /** Asks for a password. */
+  readonly secured: boolean;
+}
+
+/**
+ * Connection ids: the page numbers the connections it dials with odd ids, the agent numbers the
+ * ones it accepts with even ids, so neither side has to ask the other.
+ */
+export type ClientMessage =
+  | { t: 'hello'; v: number }
+  | { t: 'pair'; code: string }
+  | { t: 'scan'; id: number }
+  /**
+   * Listen on a real TCP port (0: any free one); `lan` opens it to other devices too. `name`
+   * labels it in the agent's window (the board, e.g. "U1").
+   */
+  | { t: 'listen'; id: number; port: number; lan: boolean; name?: string }
+  | { t: 'unlisten'; id: number }
+  | { t: 'dial'; conn: number; host: string; port: number; tls: boolean }
+  /** An accepted connection has nowhere to go (nothing listens in the sketch). */
+  | { t: 'refuse'; conn: number }
+  | { t: 'close'; conn: number };
+
+export interface ReadyInfo {
+  readonly v: number;
+  /** The agent's own version. */
+  readonly version: string;
+  readonly platform: string;
+  /** The computer's IPv4 addresses on its networks (what phones on the LAN reach it by). */
+  readonly addresses: readonly string[];
+}
+
+export type AgentMessage =
+  /** This page's origin is not approved yet: the agent shows a code to type in. */
+  | { t: 'pair-required' }
+  | { t: 'pair-failed'; message: string }
+  | ({ t: 'ready' } & ReadyInfo)
+  | { t: 'scan-result'; id: number; networks: ScannedNetwork[] }
+  | { t: 'listening'; id: number; port: number; urls: string[] }
+  | { t: 'accepted'; listener: number; conn: number; remote: string }
+  | { t: 'dialed'; conn: number }
+  | { t: 'closed'; conn: number; error?: string }
+  /** A request failed (id set), or the agent could not make sense of a message. */
+  | { t: 'error'; id?: number; message: string };
+
+// ---- Binary frames
+
+export const FRAME_TCP = 1;
+export const FRAME_UDP = 2;
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/** [1][conn u32][bytes] */
+export function encodeTcp(conn: number, bytes: Uint8Array): Uint8Array {
+  const frame = new Uint8Array(5 + bytes.length);
+  frame[0] = FRAME_TCP;
+  new DataView(frame.buffer).setUint32(1, conn);
+  frame.set(bytes, 5);
+  return frame;
+}
+
+/**
+ * A datagram, either way: [2][link u16][localPort u16][remotePort u16][host length u8][host][bytes].
+ * `link` tells boards of the same page apart; `localPort` is the sketch's port; host and
+ * remotePort are where it goes (page to agent) or where it came from (agent to page).
+ */
+export interface UdpFrame {
+  readonly link: number;
+  readonly localPort: number;
+  readonly host: string;
+  readonly remotePort: number;
+  readonly bytes: Uint8Array;
+}
+
+export function encodeUdp(frame: UdpFrame): Uint8Array {
+  const host = encoder.encode(frame.host).subarray(0, 255);
+  const out = new Uint8Array(8 + host.length + frame.bytes.length);
+  const view = new DataView(out.buffer);
+  out[0] = FRAME_UDP;
+  view.setUint16(1, frame.link);
+  view.setUint16(3, frame.localPort);
+  view.setUint16(5, frame.remotePort);
+  out[7] = host.length;
+  out.set(host, 8);
+  out.set(frame.bytes, 8 + host.length);
+  return out;
+}
+
+export type Frame = { kind: 'tcp'; conn: number; bytes: Uint8Array } | ({ kind: 'udp' } & UdpFrame);
+
+/** undefined when the frame is malformed. */
+export function decodeFrame(data: Uint8Array): Frame | undefined {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  if (data[0] === FRAME_TCP && data.length >= 5) {
+    return { kind: 'tcp', conn: view.getUint32(1), bytes: data.subarray(5) };
+  }
+  if (data[0] === FRAME_UDP && data.length >= 8) {
+    const hostLength = data[7] ?? 0;
+    if (data.length < 8 + hostLength) return undefined;
+    return {
+      kind: 'udp',
+      link: view.getUint16(1),
+      localPort: view.getUint16(3),
+      remotePort: view.getUint16(5),
+      host: decoder.decode(data.subarray(8, 8 + hostLength)),
+      bytes: data.subarray(8 + hostLength),
+    };
+  }
+  return undefined;
+}
+
+/** Windows reports signal quality in percent; this is the mapping it uses (100% = -50 dBm). */
+export function percentToDbm(percent: number): number {
+  return Math.round(Math.min(100, Math.max(0, percent)) / 2 - 100);
+}
