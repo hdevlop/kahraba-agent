@@ -1,8 +1,8 @@
 /**
- * The page's side of espagent: connects to the agent on this computer and wires simulated
+ * The page's side of Kahraba Agent: connects to the agent on this computer and wires simulated
  * boards (@hdevlop/esp32-wasm) to it. Runs in browsers; no Node or Bun APIs.
  *
- *   const agent = new EspAgent();
+ *   const agent = new KahrabaAgent();
  *   if ((await agent.connect()) === 'pairing') await agent.pair(codeTheUserTyped);
  *   const link = agent.link({ fallback: { tcpConnect: httpOverFetch() } });
  *   const board = await Esp32Board.load(wasm, { ...host, ...link.hooks }, {
@@ -12,6 +12,7 @@
  *   const site = await link.expose({ port: 80, lan: true }); // site.urls
  */
 
+import { APP_NAME, COMMAND } from './brand.js';
 import {
   decodeFrame,
   CLOSE_DENIED,
@@ -97,7 +98,7 @@ export function toWifiNetworks(scanned: readonly ScannedNetwork[], passwords: Re
 
 export type AgentStatus = 'offline' | 'connecting' | 'pairing' | 'ready';
 
-export interface EspAgentOptions {
+export interface KahrabaAgentOptions {
   /** Default ws://127.0.0.1:47321. */
   readonly url?: string;
   /**
@@ -120,7 +121,7 @@ interface Pending {
   reject(error: Error): void;
 }
 
-export class EspAgent {
+export class KahrabaAgent {
   status: AgentStatus = 'offline';
   /** What the agent told about itself once ready. */
   info: ReadyInfo | undefined;
@@ -148,7 +149,7 @@ export class EspAgent {
   /** What waits for the connection being opened: run once it is ready, or once it is not. */
   private waiting: { ready(): void; away(): void }[] = [];
 
-  constructor(private readonly options: EspAgentOptions = {}) {
+  constructor(private readonly options: KahrabaAgentOptions = {}) {
     this.url = options.url ?? `ws://127.0.0.1:${DEFAULT_PORT}`;
   }
 
@@ -212,7 +213,7 @@ export class EspAgent {
 
   /** @internal */
   request(message: ClientMessage, id: number): Promise<AgentMessage> {
-    if (this.status !== 'ready') return Promise.reject(new Error('espagent is not connected.'));
+    if (this.status !== 'ready') return Promise.reject(new Error(`${APP_NAME} is not connected.`));
     return new Promise((resolve, reject) => {
       this.requests.set(id, { resolve, reject });
       this.send(message);
@@ -302,7 +303,7 @@ export class EspAgent {
         this.wanted = false;
         this.denied = this.lastRefusal ?? 'Denied at the computer.';
         this.lost(new Error(this.denied));
-      } else this.lost(new Error(`espagent is not running at ${this.url}.`));
+      } else this.lost(new Error(`${APP_NAME} is not running at ${this.url}.`));
     };
   }
 
@@ -367,7 +368,7 @@ export class EspAgent {
           this.requests.delete(message.id);
         } else if (message.id !== undefined) {
           this.listeners.get(message.id)?.failed(message.message);
-        } else console.warn(`espagent: ${message.message}`);
+        } else console.warn(`${COMMAND}: ${message.message}`);
         return;
       case 'accepted': {
         const exposure = this.listeners.get(message.listener);
@@ -404,7 +405,7 @@ export class BoardLink {
 
   /** @internal */
   constructor(
-    private readonly agent: EspAgent,
+    private readonly agent: KahrabaAgent,
     readonly id: number,
     private readonly options: { fallback?: Partial<NetworkHooks>; ntp?: 'board' | 'agent' },
   ) {
@@ -533,7 +534,7 @@ export class Exposure {
 
   /** @internal */
   constructor(
-    private readonly agent: EspAgent,
+    private readonly agent: KahrabaAgent,
     /** @internal */ readonly link: BoardLink,
     readonly sketchPort: number,
     private wantedPort: number,
@@ -568,7 +569,7 @@ export class Exposure {
   lost(): void {
     this.active = false;
     this.urls = [];
-    this.error = 'espagent disconnected';
+    this.error = `${APP_NAME} disconnected`;
     this.onChange?.();
   }
 

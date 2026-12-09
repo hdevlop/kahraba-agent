@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { Esp32Board } from '@hdevlop/esp32-wasm';
 import { buildSketchAsync } from '@hdevlop/esp32-wasm/build';
 import { Agent } from '../src/agent.js';
-import { EspAgent, toWifiNetworks } from '../src/client.js';
+import { KahrabaAgent, toWifiNetworks } from '../src/client.js';
 import { ConfigStore } from '../src/config.js';
 
 const ORIGIN = 'https://app.test';
@@ -56,7 +56,7 @@ function pageSocket(origin: string) {
 
 describe.skipIf(!hasDocker)('a real sketch through the agent', () => {
   let agent: Agent;
-  let client: EspAgent;
+  let client: KahrabaAgent;
   let board: Esp32Board;
   let upstream: ReturnType<typeof Bun.serve>;
   let running = true;
@@ -75,7 +75,7 @@ describe.skipIf(!hasDocker)('a real sketch through the agent', () => {
       log: () => {},
       scan: async () => [{ ssid: 'Home', rssi: -50, channel: 6, secured: true }],
     }).start();
-    client = new EspAgent({ url: `ws://127.0.0.1:${agent.port}`, WebSocket: pageSocket(ORIGIN) });
+    client = new KahrabaAgent({ url: `ws://127.0.0.1:${agent.port}`, WebSocket: pageSocket(ORIGIN) });
     expect(await client.connect()).toBe('ready');
     const link = client.link();
     board = await Esp32Board.load(

@@ -1,18 +1,20 @@
 #!/usr/bin/env bun
 import { version } from '../package.json';
 import { Agent } from './agent.js';
-import { CONFIG_PATH, ConfigStore, normalizeOrigin } from './config.js';
+import { APP_NAME, COMMAND } from './brand.js';
+import { adoptLegacyConfig, CONFIG_PATH, ConfigStore, normalizeOrigin } from './config.js';
 import { DEFAULT_PORT } from './protocol.js';
 import { scanWifi } from './scan.js';
 
-const HELP = `espagent ${version}: connects simulated ESP32 boards in your browser to the real network.
+const HELP = `${COMMAND} ${version}: connects circuits simulated in your browser to this computer.
+Today ESP32 boards reach the real network: WiFi scans, web servers, TCP and UDP.
 
 Usage:
-  espagent [options]          run the agent
-  espagent scan               list the WiFi networks this computer sees
-  espagent origins            list the pages allowed to use the agent
-  espagent allow <origin>     allow a page without pairing (e.g. https://example.com)
-  espagent revoke <origin>    take a page's permission away
+  ${COMMAND} [options]          run the agent
+  ${COMMAND} scan               list the WiFi networks this computer sees
+  ${COMMAND} origins            list the pages allowed to use the agent
+  ${COMMAND} allow <origin>     allow a page without pairing (e.g. https://example.com)
+  ${COMMAND} revoke <origin>    take a page's permission away
 
 Options:
   --port <n>          WebSocket port on 127.0.0.1 (default ${DEFAULT_PORT})
@@ -24,7 +26,7 @@ Pages pair once: the agent prints a code, the page asks for it. Approved pages a
 ${CONFIG_PATH}.`;
 
 function fail(message: string): never {
-  console.error(`espagent: ${message}`);
+  console.error(`${COMMAND}: ${message}`);
   process.exit(1);
 }
 
@@ -41,6 +43,7 @@ if (flags.has('--version')) {
   process.exit(0);
 }
 
+adoptLegacyConfig();
 const config = new ConfigStore(CONFIG_PATH);
 const [command, argument] = words;
 
@@ -82,9 +85,9 @@ if (command === 'scan') {
     agent.start();
   } catch (error) {
     const code = (error as { code?: string }).code;
-    fail(code === 'EADDRINUSE' ? `port ${port} is in use: is espagent already running?` : (error as Error).message);
+    fail(code === 'EADDRINUSE' ? `port ${port} is in use: is ${APP_NAME} already running?` : (error as Error).message);
   }
-  console.log(`espagent ${version} on ws://127.0.0.1:${agent.port}  (Ctrl+C to stop)`);
+  console.log(`${COMMAND} ${version} on ws://127.0.0.1:${agent.port}  (Ctrl+C to stop)`);
   const stop = () => {
     void agent.stop().then(() => process.exit(0));
   };

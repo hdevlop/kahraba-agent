@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { createSocket } from 'node:dgram';
 import { connect, createServer, type Server } from 'node:net';
 import { Agent } from '../src/agent.js';
-import { EspAgent, toWifiNetworks, type LinkedBoard, type SocketLike } from '../src/client.js';
-import { ConfigStore } from '../src/config.js';
+import { KahrabaAgent, toWifiNetworks, type LinkedBoard, type SocketLike } from '../src/client.js';
+import { adoptLegacyConfig, ConfigStore } from '../src/config.js';
 import type { ScannedNetwork } from '../src/protocol.js';
 
 const ORIGIN = 'https://app.test';
@@ -105,7 +105,7 @@ function startAgent(options: { approved?: boolean; allowLoopback?: boolean } = {
 }
 
 function page(agent: Agent, origin = ORIGIN) {
-  const client = new EspAgent({ url: `ws://127.0.0.1:${agent.port}`, WebSocket: pageSocket(origin) });
+  const client = new KahrabaAgent({ url: `ws://127.0.0.1:${agent.port}`, WebSocket: pageSocket(origin) });
   cleanup.push(() => client.close());
   return client;
 }
@@ -143,15 +143,15 @@ describe('pairing', () => {
     const { agent } = startAgent();
     const response = await fetch(`http://127.0.0.1:${agent.port}/`, { headers: { Upgrade: 'websocket', Connection: 'Upgrade' } });
     expect(response.status).toBe(403);
-    expect(await (await fetch(`http://127.0.0.1:${agent.port}/`)).text()).toStartWith('espagent');
+    expect(await (await fetch(`http://127.0.0.1:${agent.port}/`)).text()).toStartWith('kahraba-agent');
   });
 
   it('rejects connect() when no agent runs', async () => {
     const { agent } = startAgent();
     const port = agent.port;
     await agent.stop();
-    const client = new EspAgent({ url: `ws://127.0.0.1:${port}`, WebSocket: pageSocket(ORIGIN) });
-    await expect(client.connect()).rejects.toThrow('espagent is not running');
+    const client = new KahrabaAgent({ url: `ws://127.0.0.1:${port}`, WebSocket: pageSocket(ORIGIN) });
+    await expect(client.connect()).rejects.toThrow('Kahraba Agent is not running');
     expect(client.status).toBe('offline');
   });
 });
@@ -223,7 +223,7 @@ describe('expose', () => {
     const options = { port: 0, config, log: () => {} };
     let agent = new Agent(options).start();
     const port = agent.port;
-    const client = new EspAgent({ url: `ws://127.0.0.1:${port}`, WebSocket: pageSocket(ORIGIN), reconnect: 50 });
+    const client = new KahrabaAgent({ url: `ws://127.0.0.1:${port}`, WebSocket: pageSocket(ORIGIN), reconnect: 50 });
     cleanup.push(() => client.close());
     await client.connect();
     const board = new FakeBoard();
@@ -306,7 +306,7 @@ describe('dial', () => {
   });
 
   it('refuses a held connection when the agent is not there', async () => {
-    const client = new EspAgent({ url: 'ws://127.0.0.1:1' });
+    const client = new KahrabaAgent({ url: 'ws://127.0.0.1:1' });
     const connecting = client.connect().catch(() => 'offline');
     const socket = new FakeSocket('example.com', 80);
     client.link().hooks.tcpConnect(socket);
@@ -316,7 +316,7 @@ describe('dial', () => {
   });
 
   it('uses the fallback while the agent is away', () => {
-    const client = new EspAgent({ url: 'ws://127.0.0.1:1' });
+    const client = new KahrabaAgent({ url: 'ws://127.0.0.1:1' });
     const fallback: SocketLike[] = [];
     const link = client.link({ fallback: { tcpConnect: (s) => fallback.push(s), udpSend: () => true } });
     const socket = new FakeSocket('example.com', 80);
@@ -369,7 +369,7 @@ describe('the person at the computer', () => {
 
   it('denies a page: it stops asking, and is turned away for a minute', async () => {
     const { agent } = startAgent({ approved: false });
-    const client = new EspAgent({ url: `ws://127.0.0.1:${agent.port}`, WebSocket: pageSocket(ORIGIN), reconnect: 30 });
+    const client = new KahrabaAgent({ url: `ws://127.0.0.1:${agent.port}`, WebSocket: pageSocket(ORIGIN), reconnect: 30 });
     cleanup.push(() => client.close());
     await client.connect();
     agent.deny(agent.snapshot().sessions[0]!.id);
@@ -419,7 +419,7 @@ describe('config', () => {
     const { mkdtempSync } = await import('node:fs');
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
-    const path = join(mkdtempSync(join(tmpdir(), 'espagent-')), 'config.json');
+    const path = join(mkdtempSync(join(tmpdir(), 'kahraba-agent-')), 'config.json');
     const app = new ConfigStore(path);
     const cli = new ConfigStore(path);
     app.approve('https://a.test');
@@ -431,5 +431,24 @@ describe('config', () => {
     expect(new ConfigStore(path).origins()).toEqual(['https://b.test']);
     app.setSetting('allowLan', false);
     expect(new ConfigStore(path).settings().allowLan).toBe(false);
+  });
+
+  it('starts from espagent’s pages and settings once, and never over its own', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const folder = mkdtempSync(join(tmpdir(), 'kahraba-agent-'));
+    const legacy = join(folder, 'espagent', 'config.json');
+    const path = join(folder, 'kahraba-agent', 'config.json');
+    expect(adoptLegacyConfig(path, legacy)).toBe(false);
+    await import('node:fs').then(({ mkdirSync }) => mkdirSync(join(folder, 'espagent')));
+    writeFileSync(legacy, JSON.stringify({ origins: ['https://lab.test'], settings: { allowLan: false } }));
+    expect(adoptLegacyConfig(path, legacy)).toBe(true);
+    const config = new ConfigStore(path);
+    expect(config.isApproved('https://lab.test')).toBe(true);
+    expect(config.settings().allowLan).toBe(false);
+    config.revoke('https://lab.test');
+    expect(adoptLegacyConfig(path, legacy)).toBe(false);
+    expect(new ConfigStore(path).origins()).toEqual([]);
   });
 });

@@ -2,6 +2,7 @@
  * The few Win32 calls the tray needs, through bun:ffi. Windows x64 only. Handles are numbers.
  */
 import { dlopen, FFIType, ptr } from 'bun:ffi';
+import { APP_NAME } from '../brand.js';
 
 const { i32, u32, u64, i64, ptr: P, u16 } = FFIType;
 
@@ -38,7 +39,7 @@ export const user32 = dlopen('user32.dll', {
 
 /** A plain Windows message box (the app has no console to print to). */
 export function messageBox(text: string, error = false): void {
-  user32.symbols.MessageBoxW(0, wide(text), wide('espagent'), error ? 0x10 : 0x40);
+  user32.symbols.MessageBoxW(0, wide(text), wide(APP_NAME), error ? 0x10 : 0x40);
 }
 
 export const shell32 = dlopen('shell32.dll', {

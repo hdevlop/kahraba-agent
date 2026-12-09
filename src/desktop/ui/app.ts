@@ -5,6 +5,7 @@
  * a page or a network (origins, names, SSIDs) goes through esc(): this window can approve pages.
  */
 import qrcode from 'qrcode-generator';
+import { APP_NAME } from '../../brand.js';
 import type { SessionView, Settings, UiCommand, UiState } from '../ui-protocol.js';
 
 const token = new URLSearchParams(location.search).get('k') ?? '';
@@ -138,7 +139,7 @@ function toggle(key: keyof Settings, value: boolean, label: string, hint: string
 function settingsCard(s: UiState): string {
   return `
     <section class="card">
-      ${toggle('startWithWindows', s.settings.startWithWindows, 'Start with Windows', s.installed ? 'Waits in the tray when you sign in.' : 'Once espagent is installed.', !s.installed)}
+      ${toggle('startWithWindows', s.settings.startWithWindows, 'Start with Windows', s.installed ? 'Waits in the tray when you sign in.' : `Once ${APP_NAME} is installed.`, !s.installed)}
       ${toggle('allowLan', s.settings.allowLan, 'Phones can open ESP pages', 'Devices on your WiFi can open what boards serve.')}
       ${toggle('allowLoopback', s.settings.allowLoopback, 'Sketches can reach this PC', 'Only for a server on this computer at 127.0.0.1.')}
     </section>`;
@@ -205,7 +206,7 @@ function about(s: UiState): string {
   return `
     <div class="about">
       <span class="grow mono">v${esc(s.version)} · port ${s.port}</span>
-      <button class="danger small-button" data-action="quit">Quit espagent</button>
+      <button class="danger small-button" data-action="quit">Quit ${APP_NAME}</button>
     </div>`;
 }
 
@@ -224,7 +225,7 @@ function render(): void {
   logo.style.display = settings ? 'none' : '';
   gear.hidden = settings;
   status.hidden = settings;
-  heading.textContent = settings ? 'Settings' : 'espagent';
+  heading.textContent = settings ? 'Settings' : APP_NAME;
 
   const parts: [string, string][] = settings
     ? [
@@ -288,7 +289,7 @@ document.addEventListener('click', (event) => {
       showActivity = !showActivity;
       return render();
     case 'quit':
-      if (confirm('Quit espagent? Simulated boards lose the real network until you start it again.')) send({ cmd: 'quit' });
+      if (confirm(`Quit ${APP_NAME}? Simulated circuits lose this computer until you start it again.`)) send({ cmd: 'quit' });
       return;
   }
 });
@@ -310,7 +311,7 @@ function connect(): void {
     if (!document.querySelector('.gone')) {
       const gone = document.createElement('div');
       gone.className = 'gone';
-      gone.innerHTML = '<h1>espagent stopped</h1><p class="hint">Start it again from the Start menu.</p>';
+      gone.innerHTML = `<h1>${APP_NAME} stopped</h1><p class="hint">Start it again from the Start menu.</p>`;
       document.body.append(gone);
     }
     setTimeout(connect, 2000);

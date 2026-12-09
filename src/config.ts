@@ -1,8 +1,27 @@
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { COMMAND, LEGACY_NAME } from './brand.js';
 
-export const CONFIG_PATH = join(homedir(), '.espagent', 'config.json');
+export const CONFIG_PATH = join(homedir(), `.${COMMAND}`, 'config.json');
+/** Where espagent, the agent's former name, kept the same file. */
+export const LEGACY_CONFIG_PATH = join(homedir(), `.${LEGACY_NAME}`, 'config.json');
+
+/**
+ * Starts from espagent's allowed pages and settings, the first time, so a page paired with it
+ * stays paired. Returns whether it copied them.
+ */
+export function adoptLegacyConfig(path = CONFIG_PATH, legacy = LEGACY_CONFIG_PATH): boolean {
+  if (existsSync(path) || !existsSync(legacy)) return false;
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    copyFileSync(legacy, path);
+    return true;
+  } catch {
+    // Unreadable: pages pair again.
+    return false;
+  }
+}
 
 /** What the desktop app's Settings change. */
 export interface Settings {

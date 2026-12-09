@@ -4,6 +4,7 @@
  * not stall the agent's connections on the main thread.
  */
 import { FFIType, JSCallback } from 'bun:ffi';
+import { APP_NAME } from '../brand.js';
 import { drawIcon, type TrayStatus } from './icons.js';
 import type { FromTray, ToTray } from './tray-protocol.js';
 import {
@@ -58,15 +59,15 @@ const icons: Record<TrayStatus | 'plain', number> = {
 };
 
 let status: TrayStatus = 'idle';
-let tip = 'espagent';
+let tip = APP_NAME;
 let blink = false;
 let taskbarCreated = 0;
 
 function showMenu(hwnd: number): void {
   const menu = u.CreatePopupMenu();
-  u.AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(tip.split('\n')[0] ?? 'espagent'));
+  u.AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(tip.split('\n')[0] ?? APP_NAME));
   u.AppendMenuW(menu, MF_SEPARATOR, 0, null);
-  u.AppendMenuW(menu, MF_STRING, MENU_OPEN, wide('Open espagent'));
+  u.AppendMenuW(menu, MF_STRING, MENU_OPEN, wide(`Open ${APP_NAME}`));
   u.AppendMenuW(menu, MF_STRING, MENU_QUIT, wide('Quit'));
   const point = new Int32Array(2);
   u.GetCursorPos(point);
@@ -98,7 +99,7 @@ const windowProc = new JSCallback(
   { args: [FFIType.u64, FFIType.u32, FFIType.u64, FFIType.i64], returns: FFIType.i64 },
 );
 
-const className = wide('espagent.tray');
+const className = wide('KahrabaAgent.tray');
 const windowClass = new ArrayBuffer(80);
 {
   const view = new DataView(windowClass);
@@ -108,7 +109,7 @@ const windowClass = new ArrayBuffer(80);
   view.setBigUint64(64, BigInt(ptr(className)), true);
 }
 u.RegisterClassExW(new Uint8Array(windowClass));
-const hwnd = Number(u.CreateWindowExW(0, className, wide('espagent'), 0, 0, 0, 0, 0, 0, 0, 0, 0));
+const hwnd = Number(u.CreateWindowExW(0, className, wide(APP_NAME), 0, 0, 0, 0, 0, 0, 0, 0, 0));
 taskbarCreated = u.RegisterWindowMessageW(wide('TaskbarCreated'));
 if (!hwnd || !tray.add(hwnd, CALLBACK, icons.idle, tip)) post({ type: 'error', message: 'Could not add the tray icon.' });
 

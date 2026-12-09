@@ -4,6 +4,7 @@ import { connect as netConnect, createServer, isIP, type Server as NetServer, ty
 import { networkInterfaces } from 'node:os';
 import { connect as tlsConnect } from 'node:tls';
 import type { Server, ServerWebSocket } from 'bun';
+import { APP_NAME, COMMAND } from './brand.js';
 import { ConfigStore, normalizeOrigin } from './config.js';
 import { isLoopback } from './guard.js';
 import {
@@ -184,7 +185,7 @@ export class Agent {
           if (answer !== undefined) return answer;
         }
         if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
-          return new Response(`espagent ${this.version}\n`, { headers: { 'content-type': 'text/plain' } });
+          return new Response(`${COMMAND} ${this.version}\n`, { headers: { 'content-type': 'text/plain' } });
         }
         // Browsers always send Origin with a WebSocket and pages cannot forge it: it is what
         // pairing approves.
@@ -412,7 +413,7 @@ class Session {
 
   private hello(version: number): void {
     if (version !== PROTOCOL_VERSION) {
-      this.send({ t: 'error', message: `This agent speaks protocol ${PROTOCOL_VERSION}, the page ${version}: update ${version > PROTOCOL_VERSION ? 'espagent' : 'the page'}.` });
+      this.send({ t: 'error', message: `This agent speaks protocol ${PROTOCOL_VERSION}, the page ${version}: update ${version > PROTOCOL_VERSION ? APP_NAME : 'the page'}.` });
       this.ws.close(1002, 'protocol version');
       return;
     }
@@ -430,7 +431,7 @@ class Session {
     this.pairing = { code, expires: Date.now() + PAIR_TTL_MS, tries: 0 };
     this.state = 'pairing';
     if (this.agent.options.onPairingCode) this.agent.options.onPairingCode(this.origin, code);
-    else (this.agent.options.log ?? console.log)(`\n  ${this.origin} asks to use espagent.\n  If that is your page, type this code there:  ${code}\n`);
+    else (this.agent.options.log ?? console.log)(`\n  ${this.origin} asks to use ${APP_NAME}.\n  If that is your page, type this code there:  ${code}\n`);
     this.agent.record(`${short(this.origin)} asks to connect.`, { level: 'warning', detail: true });
     this.send({ t: 'pair-required' });
   }
@@ -568,7 +569,7 @@ class Session {
   private async resolve(host: string, family?: 4): Promise<string> {
     const address = isIP(host) ? host : (await lookup(host, family ? { family } : {})).address;
     if (!this.agent.allowLoopback && isLoopback(address)) {
-      throw new Error(`${host} is this computer: use its LAN address (or allow localhost in espagent).`);
+      throw new Error(`${host} is this computer: use its LAN address (or allow localhost in ${APP_NAME}).`);
     }
     return address;
   }

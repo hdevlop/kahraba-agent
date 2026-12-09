@@ -8,7 +8,7 @@ it('bundles the window page with everything it links', async () => {
   expect(result.logs.filter((log) => log.level === 'error').map((log) => log.message)).toEqual([]);
   expect(result.success).toBe(true);
   const html = await result.outputs.find((output) => output.path.endsWith('.html'))!.text();
-  expect(html).toContain('<title>espagent</title>');
+  expect(html).toContain('<title>Kahraba Agent</title>');
   expect(result.outputs.some((output) => output.path.endsWith('.png'))).toBe(true);
   expect(result.outputs.some((output) => output.path.endsWith('.woff2'))).toBe(true);
 });

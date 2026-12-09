@@ -1,8 +1,18 @@
-# espagent
+# Kahraba Agent
 
-A small program that runs on your computer and connects simulated ESP32 boards
-([@hdevlop/esp32-wasm](https://www.npmjs.com/package/@hdevlop/esp32-wasm)) in a web page to the
-real network. Browsers cannot scan WiFi or open ports, so a page cannot do this alone.
+KahrabaLab's small program for your computer. Browsers cannot scan WiFi, open ports or reach
+devices on their own, so a page alone cannot connect a simulated circuit to the world: the agent
+does it for the page, once you allow that page.
+
+Today it connects simulated ESP32 boards
+([@hdevlop/esp32-wasm](https://www.npmjs.com/package/@hdevlop/esp32-wasm)) to the real network.
+Each new kind of bridge is added to this same agent, so you install one program and allow each
+page once.
+
+**Formerly espagent.** Installing Kahraba Agent removes espagent and keeps the pages it allowed
+and its settings. The old `@hdevlop/espagent` package is deprecated in favour of this one.
+
+## ESP32 boards on the real network
 
 With the agent running, a sketch in the browser can:
 
@@ -15,9 +25,9 @@ With the agent running, a sketch in the browser can:
 
 ## The Windows app
 
-`espagent.exe` is the agent as a tray app. Run it once: it installs itself for the current user
-(no admin rights), into `%LOCALAPPDATA%\Programs\espagent`. It also adds a Start menu
-shortcut, an entry in Settings › Apps for uninstalling, and the `espagent://` link.
+`KahrabaAgent.exe` is the agent as a tray app. Run it once: it installs itself for the current user
+(no admin rights), into `%LOCALAPPDATA%\Programs\KahrabaAgent`. It also adds a Start menu
+shortcut, an entry in Settings › Apps for uninstalling, and the `kahraba://` link.
 
 - **The tray icon** shows the status: grey when no page is connected, green when one is, and
   blinking coral when a page asks to connect. Click it to open the window. Right-click it for
@@ -30,31 +40,31 @@ shortcut, an entry in Settings › Apps for uninstalling, and the `espagent://` 
 - **A page asking to connect** opens the window by itself.
 - **Settings:** Start with Windows (off by default), whether phones can open ESP pages (on), and
   whether sketches can reach this PC's localhost (off).
-- **From a web page:** a link to `espagent://start` starts the agent in the tray, and
-  `espagent://open` opens its window. The browser asks for permission first.
+- **From a web page:** a link to `kahraba://start` starts the agent in the tray, and
+  `kahraba://open` opens its window. The browser asks for permission first.
 
 The window is Microsoft Edge in app mode, showing a page the agent serves, so it needs no
 browser engine of its own.
 
 | Command line | Effect |
 |---|---|
-| `espagent.exe --background` | Start in the tray, without the window. |
-| `espagent.exe --quit` | Stop the running agent. |
-| `espagent.exe --uninstall [--quiet]` | Remove it (`--quiet`: no message box). |
-| `espagent.exe --portable` | Run from where it is, without installing. |
+| `KahrabaAgent.exe --background` | Start in the tray, without the window. |
+| `KahrabaAgent.exe --quit` | Stop the running agent. |
+| `KahrabaAgent.exe --uninstall [--quiet]` | Remove it (`--quiet`: no message box). |
+| `KahrabaAgent.exe --portable` | Run from where it is, without installing. |
 
-The log and the running instance's details are kept in `%LOCALAPPDATA%\espagent`. Allowed pages
-and settings are kept in `~/.espagent/config.json` and survive an uninstall.
+The log and the running instance's details are kept in `%LOCALAPPDATA%\KahrabaAgent`. Allowed pages
+and settings are kept in `~/.kahraba-agent/config.json` and survive an uninstall.
 
 **Signing:** Windows 11 with Smart App Control blocks unsigned programs downloaded from the
-web outright. Sign `espagent.exe` before giving it to others. Defender also scans the 110 MB
+web outright. Sign `KahrabaAgent.exe` before giving it to others. Defender also scans the 110 MB
 executable on its first run, so that first start takes several seconds.
 
 ## The command line
 
 ```sh
-bunx @hdevlop/espagent          # or a downloaded CLI build, e.g. espagent-linux-x64
-espagent scan                   # check that WiFi scanning works on this computer
+bunx @hdevlop/kahraba-agent          # or a downloaded CLI build, e.g. kahraba-agent-linux-x64
+kahraba-agent scan                   # check that WiFi scanning works on this computer
 ```
 
 It listens on `ws://127.0.0.1:47321`, only on this computer.
@@ -70,25 +80,25 @@ It listens on `ws://127.0.0.1:47321`, only on this computer.
 The first time a page connects, the agent shows a 6-digit code: in the Windows app's window,
 with an Allow button, or printed by the command line. Either the person types the code on the
 page, or clicks Allow. Once paired, the agent remembers the page's origin (in
-`~/.espagent/config.json`).
+`~/.kahraba-agent/config.json`).
 
 **Deny** in the app turns the page away for a minute and makes its client stop reconnecting.
 **Revoke** does the same for a page that was allowed. Either way, the client's `denied` field
 says why.
 
 ```sh
-espagent origins                # pages that are allowed
-espagent allow https://example.com
-espagent revoke https://example.com
+kahraba-agent origins                # pages that are allowed
+kahraba-agent allow https://example.com
+kahraba-agent revoke https://example.com
 ```
 
 ## In the page
 
 ```ts
 import { Esp32Board, httpOverFetch } from '@hdevlop/esp32-wasm';
-import { EspAgent, toWifiNetworks } from '@hdevlop/espagent';
+import { KahrabaAgent, toWifiNetworks } from '@hdevlop/kahraba-agent';
 
-const agent = new EspAgent({ reconnect: true });
+const agent = new KahrabaAgent({ reconnect: true });
 agent.onStatus = (status) => render(status); // 'offline' | 'connecting' | 'pairing' | 'ready'
 if ((await agent.connect()) === 'pairing') await agent.pair(await askUserForCode());
 
@@ -107,7 +117,7 @@ site.onChange = () => render(site); // e.g. the agent restarted: it listens agai
 Keep the board running (`runUntil`) as usual. Connections are served between runs.
 
 - **`agent.connect()`** resolves `'ready'` or `'pairing'`. It rejects when no agent answers, so
-  the page can show "start espagent".
+  the page can show "start Kahraba Agent".
 - **`link.hooks`** provides `tcpConnect` and `udpSend`. While the agent is away, they use the
   `fallback`. NTP (port 123) stays with the board unless you pass `ntp: 'agent'`.
 - **`link.expose({ port, listenPort, lan, name })`** opens a real port leading to the sketch's
@@ -148,7 +158,7 @@ bun test               # the end-to-end test compiles a sketch with Docker; skip
 bun run typecheck
 bun run build          # dist/: the browser client (client.js) and the CLI (cli.js)
 bun run compile        # bin/: the Windows app and the CLI builds for Windows, Linux and macOS
-bun run compile desktop  # bin/espagent.exe only
+bun run compile desktop  # bin/KahrabaAgent.exe only
 bun run desktop        # the Windows app from source, without installing
-bun run icon           # redraws assets/espagent.ico and the window's icon.png
+bun run icon           # redraws assets/kahraba-agent.ico and the window's icon.png
 ```

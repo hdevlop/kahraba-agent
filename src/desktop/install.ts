@@ -1,25 +1,28 @@
 /**
  * Installing for the current user, without admin rights: the executable goes to
- * %LOCALAPPDATA%\Programs\espagent, with a Start menu shortcut, an entry in Settings > Apps
- * (for uninstalling), the espagent:// link, and (when chosen) a Run entry to start with Windows.
+ * %LOCALAPPDATA%\Programs\KahrabaAgent, with a Start menu shortcut, an entry in Settings > Apps
+ * (for uninstalling), the kahraba:// link, and (when chosen) a Run entry to start with Windows.
  * Registry changes go through reg.exe, the shortcut through PowerShell: both signed Windows tools.
  */
 import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { APP_NAME, LEGACY_NAME, LINK_SCHEME } from '../brand.js';
 
 const LOCAL = process.env.LOCALAPPDATA ?? join(process.env.USERPROFILE ?? '.', 'AppData', 'Local');
-export const INSTALL_DIR = join(LOCAL, 'Programs', 'espagent');
-export const INSTALLED_EXE = join(INSTALL_DIR, 'espagent.exe');
+/** Folders, the executable and registry keys: the app's name without its space. */
+const KEY = APP_NAME.replace(/ /g, '');
+export const INSTALL_DIR = join(LOCAL, 'Programs', KEY);
+export const INSTALLED_EXE = join(INSTALL_DIR, `${KEY}.exe`);
 /** The running instance's port and token, the Edge profile, the log. */
-export const DATA_DIR = join(LOCAL, 'espagent');
-const SHORTCUT = join(process.env.APPDATA ?? join(LOCAL, '..', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'espagent.lnk');
+export const DATA_DIR = join(LOCAL, KEY);
+const SHORTCUT = join(process.env.APPDATA ?? join(LOCAL, '..', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', `${APP_NAME}.lnk`);
 
 const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
-const UNINSTALL_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\espagent';
-const PROTOCOL_KEY = 'HKCU\\Software\\Classes\\espagent';
+const UNINSTALL_KEY = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${KEY}`;
+const PROTOCOL_KEY = `HKCU\\Software\\Classes\\${LINK_SCHEME}`;
 
-/** Running as a compiled espagent.exe (not `bun src/desktop/main.ts`). */
+/** Running as the compiled executable (not `bun src/desktop/main.ts`). */
 export function isCompiled(): boolean {
   return !/[\\/]bun(\.exe)?$/i.test(process.execPath);
 }
@@ -41,7 +44,7 @@ export function install(version: string): void {
   mkdirSync(INSTALL_DIR, { recursive: true });
   copyFileSync(process.execPath, INSTALLED_EXE);
   const exe = `"${INSTALLED_EXE}"`;
-  setValue(UNINSTALL_KEY, 'DisplayName', 'espagent');
+  setValue(UNINSTALL_KEY, 'DisplayName', APP_NAME);
   setValue(UNINSTALL_KEY, 'DisplayVersion', version);
   setValue(UNINSTALL_KEY, 'Publisher', 'hdevlop');
   setValue(UNINSTALL_KEY, 'DisplayIcon', `${INSTALLED_EXE},0`);
@@ -50,7 +53,7 @@ export function install(version: string): void {
   setValue(UNINSTALL_KEY, 'NoModify', '1', 'REG_DWORD');
   setValue(UNINSTALL_KEY, 'NoRepair', '1', 'REG_DWORD');
   setValue(UNINSTALL_KEY, 'EstimatedSize', String(Math.round(statSync(INSTALLED_EXE).size / 1024)), 'REG_DWORD');
-  setValue(PROTOCOL_KEY, undefined, 'URL:espagent');
+  setValue(PROTOCOL_KEY, undefined, `URL:${APP_NAME}`);
   setValue(PROTOCOL_KEY, 'URL Protocol', '');
   setValue(`${PROTOCOL_KEY}\\DefaultIcon`, undefined, `${INSTALLED_EXE},0`);
   setValue(`${PROTOCOL_KEY}\\shell\\open\\command`, undefined, `${exe} "%1"`);
@@ -61,13 +64,13 @@ export function install(version: string): void {
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      '$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:ESPAGENT_LNK); ' +
-        '$s.TargetPath = $env:ESPAGENT_EXE; $s.WorkingDirectory = $env:ESPAGENT_DIR; ' +
-        '$s.IconLocation = "$($env:ESPAGENT_EXE),0"; ' +
-        "$s.Description = 'Connects simulated ESP32 boards to your network'; $s.Save()",
+      '$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:AGENT_LNK); ' +
+        '$s.TargetPath = $env:AGENT_EXE; $s.WorkingDirectory = $env:AGENT_DIR; ' +
+        '$s.IconLocation = "$($env:AGENT_EXE),0"; ' +
+        "$s.Description = 'Connects circuits simulated in KahrabaLab to this computer'; $s.Save()",
     ],
     {
-      env: { ...process.env, ESPAGENT_LNK: SHORTCUT, ESPAGENT_EXE: INSTALLED_EXE, ESPAGENT_DIR: INSTALL_DIR },
+      env: { ...process.env, AGENT_LNK: SHORTCUT, AGENT_EXE: INSTALLED_EXE, AGENT_DIR: INSTALL_DIR },
       stdout: 'ignore',
       stderr: 'ignore',
       windowsHide: true,
@@ -77,7 +80,7 @@ export function install(version: string): void {
 
 /** Removes everything install() added and, once this process has exited, the folder. */
 export function uninstall(): void {
-  reg(['delete', RUN_KEY, '/v', 'espagent', '/f']);
+  reg(['delete', RUN_KEY, '/v', KEY, '/f']);
   reg(['delete', UNINSTALL_KEY, '/f']);
   reg(['delete', PROTOCOL_KEY, '/f']);
   rmSync(SHORTCUT, { force: true });
@@ -93,8 +96,22 @@ export function uninstall(): void {
 }
 
 export function setStartWithWindows(on: boolean): void {
-  if (on) setValue(RUN_KEY, 'espagent', `"${INSTALLED_EXE}" --background`);
-  else reg(['delete', RUN_KEY, '/v', 'espagent', '/f']);
+  if (on) setValue(RUN_KEY, KEY, `"${INSTALLED_EXE}" --background`);
+  else reg(['delete', RUN_KEY, '/v', KEY, '/f']);
+}
+
+const LEGACY_EXE = join(LOCAL, 'Programs', LEGACY_NAME, `${LEGACY_NAME}.exe`);
+
+/**
+ * Removes espagent, this agent under its former name, when it is installed: its own uninstaller
+ * stops it first, so it lets go of the port, and takes its shortcut, link and Run entry. Its
+ * allowed pages stay in its folder for adoptLegacyConfig. Returns whether it was there.
+ */
+export function removeLegacy(): boolean {
+  if (!existsSync(LEGACY_EXE)) return false;
+  Bun.spawnSync([LEGACY_EXE, '--uninstall', '--quiet'], { stdout: 'ignore', stderr: 'ignore', windowsHide: true });
+  rmSync(join(LOCAL, LEGACY_NAME), { recursive: true, force: true });
+  return true;
 }
 
 /** Edge, which every Windows 10 and 11 has; undefined when it is not where it lives. */

@@ -1,5 +1,5 @@
 /**
- * The espagent icon, drawn in code: a yellow chip on kahrabalab's chalkboard, with an optional
+ * Kahraba Agent's icon, drawn in code: a yellow chip on kahrabalab's chalkboard, with an optional
  * status dot for the tray. Pixels are RGBA, top row first.
  */
 import { deflateSync } from 'node:zlib';

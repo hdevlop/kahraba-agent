@@ -1,14 +1,16 @@
 /**
- * espagent.exe: the agent in the tray, with a window (Edge in app mode, showing a page the
+ * KahrabaAgent.exe: the agent in the tray, with a window (Edge in app mode, showing a page the
  * agent serves). The first run from anywhere else installs it for the current user.
  *
- *   espagent.exe                 open the window (starting the agent if needed)
- *   espagent.exe --background    start in the tray (what Start with Windows runs)
- *   espagent.exe espagent://...  from a page's link: start, or open with espagent://open
- *   espagent.exe --quit          stop the running agent
- *   espagent.exe --uninstall     remove it (Settings > Apps runs this)
- *   espagent.exe --portable      run from here, without installing
- *   espagent.exe --quiet         no message boxes (with --uninstall, for scripts)
+ *   KahrabaAgent.exe                 open the window (starting the agent if needed)
+ *   KahrabaAgent.exe --background    start in the tray (what Start with Windows runs)
+ *   KahrabaAgent.exe kahraba://...   from a page's link: start, or open with kahraba://open
+ *   KahrabaAgent.exe --quit          stop the running agent
+ *   KahrabaAgent.exe --uninstall     remove it (Settings > Apps runs this)
+ *   KahrabaAgent.exe --portable      run from here, without installing
+ *   KahrabaAgent.exe --quiet         no message boxes (with --uninstall, for scripts)
+ *
+ * Installing also removes espagent, its former name, and keeps the pages it allowed.
  */
 import { spawn } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -16,10 +18,21 @@ import { join } from 'node:path';
 import type { ServerWebSocket } from 'bun';
 import { version } from '../../package.json';
 import { Agent, type ExtensionData } from '../agent.js';
-import { CONFIG_PATH, ConfigStore, type Settings } from '../config.js';
+import { APP_NAME, COMMAND, LINK_SCHEME } from '../brand.js';
+import { adoptLegacyConfig, CONFIG_PATH, ConfigStore, type Settings } from '../config.js';
 import { DEFAULT_PORT, type ScannedNetwork } from '../protocol.js';
 import type { TrayStatus } from './icons.js';
-import { DATA_DIR, findEdge, install, INSTALLED_EXE, isCompiled, isInstalledCopy, setStartWithWindows, uninstall } from './install.js';
+import {
+  DATA_DIR,
+  findEdge,
+  install,
+  INSTALLED_EXE,
+  isCompiled,
+  isInstalledCopy,
+  removeLegacy,
+  setStartWithWindows,
+  uninstall,
+} from './install.js';
 import type { FromTray, ToTray } from './tray-protocol.js';
 import ui from './ui/index.html';
 import type { UiCommand, UiState } from './ui-protocol.js';
@@ -33,9 +46,9 @@ function messageBox(text: string, error = false): void {
 
 type Action = 'open' | 'start' | 'background' | 'quit';
 
-const WINDOW_TITLE = 'espagent';
+const WINDOW_TITLE = APP_NAME;
 const INSTANCE_FILE = join(DATA_DIR, 'instance.json');
-const LOG_FILE = join(DATA_DIR, 'espagent.log');
+const LOG_FILE = join(DATA_DIR, `${COMMAND}.log`);
 
 const args = process.argv.slice(2);
 const portable = args.includes('--portable') || !isCompiled();
@@ -43,8 +56,8 @@ const portable = args.includes('--portable') || !isCompiled();
 function actionFrom(argv: string[]): Action {
   if (argv.includes('--quit')) return 'quit';
   if (argv.includes('--background')) return 'background';
-  const link = argv.find((arg) => arg.toLowerCase().startsWith('espagent://'));
-  if (link) return /^espagent:\/\/open/i.test(link) ? 'open' : 'start';
+  const link = argv.find((arg) => arg.toLowerCase().startsWith(`${LINK_SCHEME}://`));
+  if (link) return link.toLowerCase().startsWith(`${LINK_SCHEME}://open`) ? 'open' : 'start';
   return 'open';
 }
 
@@ -98,16 +111,17 @@ try {
 if (args.includes('--uninstall')) {
   await askRunning('quit');
   uninstall();
-  messageBox('espagent was removed. Your list of allowed pages stays in .espagent in your user folder.');
+  messageBox(`${APP_NAME} was removed. Your list of allowed pages stays in .${COMMAND} in your user folder.`);
   process.exit(0);
 }
 
 if (!portable && !isInstalledCopy()) {
   await askRunning('quit');
+  if (removeLegacy()) writeLog('removed espagent, the former name');
   try {
     install(version);
   } catch (error) {
-    messageBox(`espagent could not be installed:\n${(error as Error).message}`, true);
+    messageBox(`${APP_NAME} could not be installed:\n${(error as Error).message}`, true);
     process.exit(1);
   }
   spawn(INSTALLED_EXE, args, { detached: true, stdio: 'ignore', windowsHide: false }).unref();
@@ -120,6 +134,7 @@ if (action === 'quit') process.exit(0);
 
 // ---- The agent
 
+adoptLegacyConfig();
 const config = new ConfigStore(CONFIG_PATH);
 const token = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString('hex');
 const uiSockets = new Set<ServerWebSocket<ExtensionData>>();
@@ -182,14 +197,14 @@ try {
   }
   messageBox(
     code === 'EADDRINUSE'
-      ? `Port ${DEFAULT_PORT} is used by another program, so espagent cannot start.`
-      : `espagent could not start:\n${(error as Error).message}`,
+      ? `Port ${DEFAULT_PORT} is used by another program, so ${APP_NAME} cannot start.`
+      : `${APP_NAME} could not start:\n${(error as Error).message}`,
     true,
   );
   process.exit(1);
 }
 writeFileSync(INSTANCE_FILE, JSON.stringify({ pid: process.pid, port: agent.port, token }));
-writeLog(`espagent ${version} started on port ${agent.port}`);
+writeLog(`${COMMAND} ${version} started on port ${agent.port}`);
 if (isInstalledCopy() && config.settings().startWithWindows) setStartWithWindows(true);
 
 function uiState(): UiState {
@@ -273,7 +288,7 @@ tray.onmessage = (event: MessageEvent<FromTray>) => {
       if (message.state === 'shown') scan();
       if (message.state === 'tray' && !toldAboutTray) {
         toldAboutTray = true;
-        toTray({ type: 'balloon', title: 'espagent is still running', text: 'Click its icon here to open it again.' });
+        toTray({ type: 'balloon', title: `${APP_NAME} is still running`, text: 'Click its icon here to open it again.' });
       }
       return;
     case 'error':
@@ -292,10 +307,10 @@ function updateTray(): void {
   const ready = new Set(sessions.filter((s) => s.state === 'ready').map((s) => s.origin)).size;
   const status: TrayStatus = asking.length ? 'pairing' : ready ? 'ready' : 'idle';
   const tip = asking.length
-    ? `espagent: ${asking.length} page${asking.length === 1 ? '' : 's'} asking to connect`
+    ? `${APP_NAME}: ${asking.length} page${asking.length === 1 ? '' : 's'} asking to connect`
     : ready
-      ? `espagent: ${ready} page${ready === 1 ? '' : 's'} connected`
-      : 'espagent: waiting for a page';
+      ? `${APP_NAME}: ${ready} page${ready === 1 ? '' : 's'} connected`
+      : `${APP_NAME}: waiting for a page`;
   // A page asking to pair: the window opens with Allow and the code.
   for (const session of asking) {
     if (seenRequests.has(session.id)) continue;
