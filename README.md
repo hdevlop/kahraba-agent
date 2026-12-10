@@ -190,6 +190,7 @@ bun test               # the end-to-end test compiles a sketch with Docker; skip
 bun run typecheck
 bun run build          # dist/: the browser client (client.js) and the CLI (cli.js)
 bun run compile        # bin/: the Windows app and the CLI builds for Windows, Linux and macOS
+bun run sign           # signs the Windows builds (see scripts/sign.ts)
 bun run compile desktop  # bin/KahrabaAgent.exe only
 bun run desktop        # the Windows app from source, without installing
 bun run icon           # redraws assets/kahraba-agent.ico and the window's icon.png
