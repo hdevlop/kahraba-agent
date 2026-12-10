@@ -171,7 +171,7 @@ export class Agent {
 
   /** What pages may use now, beyond the network. */
   features(): AgentFeature[] {
-    return [...(this.serial && this.allowSerial ? (['serial'] as const) : []), 'serial-tcp'];
+    return [...(this.serial && this.allowSerial ? (['serial', 'serial-signals'] as const) : []), 'serial-tcp'];
   }
 
   get port(): number {
@@ -464,6 +464,8 @@ class Session {
         return this.serialServe(parsed.link, parsed.port, label(parsed.name));
       case 'serial-baud':
         return this.serialBaud(parsed.link, parsed.baud);
+      case 'serial-signals':
+        return this.serialSignals(parsed.link, parsed.dtr, parsed.rts);
       case 'serial-close':
         return this.serialClose(parsed.link);
       default:
@@ -836,6 +838,15 @@ class Session {
   private serialBaud(link: number, baud: number): void {
     const record = this.serial.get(link);
     if (record?.kind === 'com' && validBaud(baud)) record.handle?.setBaud(baud);
+  }
+
+  private serialSignals(link: number, dtr: unknown, rts: unknown): void {
+    const record = this.serial.get(link);
+    if (record?.kind !== 'com') return;
+    record.handle?.setSignals({
+      ...(typeof dtr === 'boolean' && { dtr }),
+      ...(typeof rts === 'boolean' && { rts }),
+    });
   }
 
   private serialClose(link: number): void {

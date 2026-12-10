@@ -33,7 +33,7 @@ export interface SerialPortInfo {
 }
 
 /** What an agent can do beyond the network (ReadyInfo.features). */
-export type AgentFeature = 'serial' | 'serial-tcp';
+export type AgentFeature = 'serial' | 'serial-tcp' | 'serial-signals';
 
 /**
  * Connection ids: the page numbers the connections it dials with odd ids, the agent numbers the
@@ -66,6 +66,11 @@ export type ClientMessage =
    */
   | { t: 'serial-serve'; link: number; port: number; name?: string }
   | { t: 'serial-baud'; link: number; baud: number }
+  /**
+   * Raises (true) or drops (false) a COM port's DTR and RTS lines; one left out stays as it is.
+   * Dropping and raising them resets an Arduino-style board into its bootloader.
+   */
+  | { t: 'serial-signals'; link: number; dtr?: boolean; rts?: boolean }
   | { t: 'serial-close'; link: number };
 
 export interface ReadyInfo {

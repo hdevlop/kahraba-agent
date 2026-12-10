@@ -4,6 +4,8 @@ import type { SerialPortInfo } from '../protocol.js';
 export interface SerialHandle {
   write(bytes: Uint8Array): void;
   setBaud(baud: number): void;
+  /** Raises (true) or drops (false) the DTR and RTS lines; one left out stays as it is. */
+  setSignals(signals: { dtr?: boolean; rts?: boolean }): void;
   close(): void;
   /** Bytes the device sent. */
   onData: ((bytes: Uint8Array) => void) | undefined;

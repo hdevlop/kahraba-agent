@@ -756,6 +756,14 @@ export class SerialLink {
     if (this.state === 'open') this.agent.send({ t: 'serial-baud', link: this.id, baud });
   }
 
+  /**
+   * Raises (true) or drops (false) a COM port's DTR and RTS lines; one left out stays as it
+   * is. Needs `supports('serial-signals')` (agent 0.4); a served link has no lines.
+   */
+  setSignals(signals: { dtr?: boolean; rts?: boolean }): void {
+    if (this.state === 'open') this.agent.send({ t: 'serial-signals', link: this.id, ...signals });
+  }
+
   close(): void {
     if (this.state === 'closed') return;
     this.agent.send({ t: 'serial-close', link: this.id });

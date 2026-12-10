@@ -145,13 +145,15 @@ Keep the board running (`runUntil`) as usual. Connections are served between run
   WiFi, or has no server on that port, gets a 503 page explaining why.
 - **`agent.supports('serial')`** says whether this agent can open COM ports (Windows, turned
   on in its settings); `'serial-tcp'` whether it serves serial links as TCP ports (0.3 and
-  later).
+  later); `'serial-signals'` whether it sets a COM port's DTR and RTS lines (0.4 and later).
 - **`agent.serialPorts()`** lists COM ports: `{ path: 'COM5', kind: 'usb', label }`. `kind` is
   `usb`, `bluetooth`, `virtual` (with the `partner` end of the pair), `builtin` or `other`.
 - **`agent.openSerial(path, baud, { name })`** and **`agent.serveSerial({ port, name })`**
   resolve a `SerialLink`: `write(bytes)`, `onData`, `setBaud(baud)`, `close()`. `onClose` tells
   why it ended on its own (unplugged, the agent quit). A served link has `port` and `peers`,
   the programs connected; `port` is the one asked for, or a free one when it is taken.
+  `link.setSignals({ dtr, rts })` raises or drops a COM port's lines: dropping both for a
+  moment, then raising them, resets an Uno into its bootloader, as avrdude does.
 - **`toWifiNetworks(scan, passwords)`** turns scan results into the board's `networks`. The board
   checks passwords against what the page gives it, so ask the person for the password of the
   network the sketch joins.

@@ -33,6 +33,7 @@ class FakePort implements SerialHandle {
   onClose: ((error: string) => void) | undefined;
   written = '';
   bauds: number[] = [];
+  signals: { dtr?: boolean; rts?: boolean }[] = [];
   closed = false;
   constructor(
     readonly path: string,
@@ -45,6 +46,9 @@ class FakePort implements SerialHandle {
   }
   setBaud(baud: number) {
     this.bauds.push(baud);
+  }
+  setSignals(signals: { dtr?: boolean; rts?: boolean }) {
+    this.signals.push(signals);
   }
   close() {
     this.closed = true;
@@ -157,6 +161,25 @@ describe('COM ports', () => {
     link.close();
     await until(() => port.closed);
     expect(agent.snapshot().sessions[0]?.serial).toEqual([]);
+  });
+
+  it('drops and raises DTR and RTS, as resetting a board into its bootloader does', async () => {
+    const { agent, serial } = start();
+    const client = await page(agent);
+    expect(client.supports('serial-signals')).toBe(true);
+    const link = await client.openSerial('COM3', 115200);
+    link.setSignals({ dtr: false, rts: false });
+    link.setSignals({ dtr: true });
+    const port = serial.open_[0]!;
+    await until(() => port.signals.length === 2);
+    expect(port.signals).toEqual([{ dtr: false, rts: false }, { dtr: true }]);
+
+    // A served link has no lines.
+    const served = await client.serveSerial({ port: 0 });
+    served.setSignals({ dtr: false });
+    link.setSignals({ rts: true });
+    await until(() => port.signals.length === 3);
+    expect(port.signals[2]).toEqual({ rts: true });
   });
 
   it('says why a port cannot open', async () => {

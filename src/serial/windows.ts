@@ -21,6 +21,7 @@ function load() {
     SetCommTimeouts: { args: [i64_fast, P], returns: i32 },
     SetupComm: { args: [i64_fast, u32, u32], returns: i32 },
     PurgeComm: { args: [i64_fast, u32], returns: i32 },
+    EscapeCommFunction: { args: [i64_fast, u32], returns: i32 },
     GetLastError: { args: [], returns: u32 },
   }).symbols;
 }
@@ -31,6 +32,11 @@ const OPEN_EXISTING = 3;
 const INVALID_HANDLE = -1;
 const PURGE_ALL = 0x1 | 0x2 | 0x4 | 0x8;
 const MAXDWORD = 0xffffffff;
+// EscapeCommFunction's functions.
+const SETRTS = 3;
+const CLRRTS = 4;
+const SETDTR = 5;
+const CLRDTR = 6;
 const ERROR_FILE_NOT_FOUND = 2;
 const ERROR_ACCESS_DENIED = 5;
 const ERROR_SEM_TIMEOUT = 121;
@@ -101,6 +107,13 @@ class WindowsPort implements SerialHandle {
 
   setBaud(baud: number): void {
     if (this.open) configure(this.handle, baud);
+  }
+
+  setSignals({ dtr, rts }: { dtr?: boolean; rts?: boolean }): void {
+    if (!this.open) return;
+    const k = kernel32!;
+    if (dtr !== undefined && !k.EscapeCommFunction(this.handle, dtr ? SETDTR : CLRDTR)) return this.fail();
+    if (rts !== undefined && !k.EscapeCommFunction(this.handle, rts ? SETRTS : CLRRTS)) return this.fail();
   }
 
   close(): void {
