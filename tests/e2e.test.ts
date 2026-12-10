@@ -1,7 +1,7 @@
 /**
  * A real sketch on a real simulated board, through the agent: a phone-like client opens the
  * sketch's web page on a real port, and the sketch fetches from a real server. Compiles the
- * sketch with Docker the first time (cached in .build/); skipped without Docker.
+ * sketch with Docker the first time (cached in .build/); skipped without a Linux Docker engine.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { Esp32Board } from '@hdevlop/esp32-wasm';
@@ -44,7 +44,10 @@ void setup() {
 void loop() { server.handleClient(); }
 `;
 
-const hasDocker = Bun.spawnSync(['docker', 'version'], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0;
+// A Linux engine: Docker on GitHub's Windows runners runs Windows containers only.
+const hasDocker =
+  new TextDecoder().decode(Bun.spawnSync(['docker', 'info', '--format', '{{.OSType}}'], { stderr: 'ignore' }).stdout).trim() ===
+  'linux';
 
 function pageSocket(origin: string) {
   return class extends WebSocket {

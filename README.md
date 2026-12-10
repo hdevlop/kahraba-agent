@@ -171,6 +171,31 @@ Keep the board running (`runUntil`) as usual. Connections are served between run
   locally. This matches a real ESP32, where `localhost` is the board itself: a broker on this
   computer is reached at its LAN address, which works.
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+The Windows builds (`KahrabaAgent.exe` and `kahraba-agent-cli-windows-x64.exe`) are built from
+this repository by GitHub Actions on GitHub-hosted runners
+([`.github/workflows/release.yml`](.github/workflows/release.yml)) and signed through SignPath.
+Only those builds are signed, and each release's signing is approved by hand.
+
+Team roles:
+
+- Authors (commit to the source without further review): [hdevlop](https://github.com/hdevlop)
+- Reviewers (review changes from anyone else, such as pull requests): [hdevlop](https://github.com/hdevlop)
+- Approvers (approve each signing request): [hdevlop](https://github.com/hdevlop)
+
+Every team member uses multi-factor authentication on GitHub and SignPath.
+
+### Privacy policy
+
+This program will not transfer any information to other networked systems unless
+specifically requested by the user or the person installing or operating it. It connects
+only to web pages the person paired with it, and reaches the network, COM ports or programs
+only when such a page's simulated circuit asks for it, as described above.
+
 ## Platforms
 
 | | WiFi scan uses | Notes |
@@ -192,7 +217,8 @@ bun test               # the end-to-end test compiles a sketch with Docker; skip
 bun run typecheck
 bun run build          # dist/: the browser client (client.js) and the CLI (cli.js)
 bun run compile        # bin/: the Windows app and the CLI builds for Windows, Linux and macOS
-bun run sign           # signs the Windows builds (see scripts/sign.ts)
+bun run sign           # signs the Windows builds with your own certificate (see scripts/sign.ts);
+                       # releases are signed by SignPath instead (see Code signing policy)
 bun run compile desktop  # bin/KahrabaAgent.exe only
 bun run desktop        # the Windows app from source, without installing
 bun run icon           # redraws assets/kahraba-agent.ico and the window's icon.png

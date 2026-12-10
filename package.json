@@ -4,6 +4,12 @@
   "description": "KahrabaLab's local agent: connects circuits simulated in the browser to this computer. Simulated ESP32 boards (@hdevlop/esp32-wasm) reach the real network, and simulated serial parts reach real COM ports or TCP ports",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hdevlop/kahraba-agent.git"
+  },
+  "homepage": "https://github.com/hdevlop/kahraba-agent#readme",
+  "bugs": "https://github.com/hdevlop/kahraba-agent/issues",
   "main": "./dist/client.js",
   "types": "./dist/client.d.ts",
   "exports": {
