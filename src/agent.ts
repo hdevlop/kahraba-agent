@@ -11,15 +11,18 @@ import {
   CLOSE_DENIED,
   decodeFrame,
   DEFAULT_PORT,
+  encodeSerial,
   encodeTcp,
   encodeUdp,
   PROTOCOL_VERSION,
+  type AgentFeature,
   type AgentMessage,
   type ClientMessage,
   type ScannedNetwork,
   type UdpFrame,
 } from './protocol.js';
 import { scanWifi } from './scan.js';
+import { systemSerial, validBaud, validComPath, type SerialBackend, type SerialHandle } from './serial/index.js';
 
 /**
  * More on the agent's server: the desktop app's window and its control socket. fetch() sees
@@ -48,6 +51,10 @@ export interface AgentOptions {
   readonly allowLoopback?: boolean;
   /** Let pages open ports to the LAN (default true); without, they listen on this computer only. */
   readonly allowLan?: boolean;
+  /** Let pages open this computer's COM ports (default true). */
+  readonly allowSerial?: boolean;
+  /** How COM ports are listed and opened; null: none (default: this system's, if supported). */
+  readonly serial?: SerialBackend | null;
   /** Logs each connection, not only sessions and listeners. */
   readonly verbose?: boolean;
   readonly version?: string;
@@ -69,6 +76,17 @@ export interface SessionView {
   readonly since: number;
   readonly listeners: readonly ListenerView[];
   readonly connections: number;
+  readonly serial: readonly SerialView[];
+}
+
+/** A serial link: a COM port the page opened, or a TCP port programs connect to. */
+export interface SerialView {
+  readonly link: number;
+  readonly name?: string;
+  /** "COM5", or "localhost:7001". */
+  readonly target: string;
+  /** Programs connected to a TCP one. */
+  readonly peers?: number;
 }
 
 export interface ListenerView {
@@ -88,6 +106,8 @@ export interface ActivityEntry {
 const MAX_CONNECTIONS = 256;
 const MAX_LISTENERS = 16;
 const MAX_UDP_SOCKETS = 32;
+const MAX_SERIAL = 16;
+const MAX_SERIAL_PEERS = 8;
 const MAX_ACTIVITY = 200;
 const DIAL_TIMEOUT_MS = 10_000;
 const PAIR_TRIES = 5;
@@ -131,6 +151,8 @@ export class Agent {
   readonly sessions = new Set<Session>();
   allowLoopback: boolean;
   allowLan: boolean;
+  allowSerial: boolean;
+  readonly serial: SerialBackend | undefined;
   /** Something the window shows changed. */
   onChange: (() => void) | undefined;
   private server: Server<SocketData> | undefined;
@@ -143,6 +165,13 @@ export class Agent {
     this.config = options.config ?? new ConfigStore();
     this.allowLoopback = options.allowLoopback ?? false;
     this.allowLan = options.allowLan ?? true;
+    this.allowSerial = options.allowSerial ?? true;
+    this.serial = options.serial === null ? undefined : (options.serial ?? systemSerial());
+  }
+
+  /** What pages may use now, beyond the network. */
+  features(): AgentFeature[] {
+    return [...(this.serial && this.allowSerial ? (['serial'] as const) : []), 'serial-tcp'];
   }
 
   get port(): number {
@@ -300,6 +329,21 @@ function describe(error: unknown): string {
   return known.message ?? String(error);
 }
 
+/** A page's label for something it opened, as the window shows it. */
+function label(name: unknown): string | undefined {
+  return typeof name === 'string' && name ? name.slice(0, 40) : undefined;
+}
+
+interface ServedLink {
+  kind: 'tcp';
+  port: number;
+  name?: string;
+  server: NetServer;
+  peers: Set<Socket>;
+}
+
+type SerialLink = { kind: 'com'; path: string; name?: string; handle?: SerialHandle } | ServedLink;
+
 const HTTP_METHOD = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /;
 
 /** One page's connection to the agent and everything it opened. */
@@ -311,6 +355,7 @@ class Session {
   private readonly listeners = new Map<number, Listener>();
   private readonly conns = new Map<number, Conn>();
   private readonly udp = new Map<string, UdpSocket>();
+  private readonly serial = new Map<number, SerialLink>();
   private nextConn = 0;
   private paused = false;
   private disposed = false;
@@ -339,6 +384,12 @@ class Session {
       since: this.since,
       listeners: [...this.listeners].map(([id, l]) => ({ id, ...(l.name ? { name: l.name } : {}), port: l.port, lan: l.lan, urls: l.urls })),
       connections: this.conns.size,
+      serial: [...this.serial].map(([link, s]) => ({
+        link,
+        ...(s.name ? { name: s.name } : {}),
+        target: s.kind === 'com' ? s.path : `localhost:${s.port}`,
+        ...(s.kind === 'tcp' ? { peers: s.peers.size } : {}),
+      })),
     };
   }
 
@@ -371,6 +422,7 @@ class Session {
       const frame = decodeFrame(message);
       if (frame?.kind === 'tcp') this.write(frame.conn, frame.bytes);
       else if (frame?.kind === 'udp') void this.sendUdp(frame);
+      else if (frame?.kind === 'serial') this.serialWrite(frame.link, frame.bytes);
       return;
     }
     let parsed: ClientMessage;
@@ -394,7 +446,7 @@ class Session {
         );
         return;
       case 'listen':
-        return this.listen(parsed.id, parsed.port, parsed.lan, typeof parsed.name === 'string' ? parsed.name.slice(0, 40) : undefined);
+        return this.listen(parsed.id, parsed.port, parsed.lan, label(parsed.name));
       case 'unlisten':
         return this.unlisten(parsed.id);
       case 'dial':
@@ -404,6 +456,16 @@ class Session {
         return this.refuse(parsed.conn);
       case 'close':
         return this.close(parsed.conn);
+      case 'serial-list':
+        return void this.serialList(parsed.id);
+      case 'serial-open':
+        return void this.serialOpen(parsed.link, parsed.path, parsed.baud, label(parsed.name));
+      case 'serial-serve':
+        return this.serialServe(parsed.link, parsed.port, label(parsed.name));
+      case 'serial-baud':
+        return this.serialBaud(parsed.link, parsed.baud);
+      case 'serial-close':
+        return this.serialClose(parsed.link);
       default:
         this.send({ t: 'error', message: `Unknown message "${(parsed as { t: string }).t}".` });
     }
@@ -475,7 +537,14 @@ class Session {
   private becomeReady(): void {
     this.state = 'ready';
     this.agent.record(`${short(this.origin)} connected.`);
-    this.send({ t: 'ready', v: PROTOCOL_VERSION, version: this.agent.version, platform: process.platform, addresses: lanAddresses() });
+    this.send({
+      t: 'ready',
+      v: PROTOCOL_VERSION,
+      version: this.agent.version,
+      platform: process.platform,
+      addresses: lanAddresses(),
+      features: this.agent.features(),
+    });
   }
 
   // ---- Listening: connections from the real network to the sketch
@@ -660,6 +729,131 @@ class Session {
     }
   }
 
+  // ---- Serial: COM ports, and serial links served as TCP ports
+
+  private async serialList(id: number): Promise<void> {
+    const backend = this.agent.serial;
+    if (!backend || !this.agent.allowSerial) return this.send({ t: 'serial-ports', id, ports: [] });
+    try {
+      this.send({ t: 'serial-ports', id, ports: await backend.list() });
+    } catch (error) {
+      this.send({ t: 'error', id, message: describe(error) });
+    }
+  }
+
+  /** A link id the page may use now; otherwise says why not. */
+  private freeLink(link: number): boolean {
+    let error: string | undefined;
+    if (!Number.isInteger(link) || link < 1 || link > 0xffff) error = 'bad link id';
+    else if (this.serial.has(link)) error = `link ${link} is open`;
+    else if (this.serial.size >= MAX_SERIAL) error = 'too many serial links';
+    if (error) this.send({ t: 'serial-closed', link, error });
+    return !error;
+  }
+
+  private async serialOpen(link: number, path: string, baud: number, name: string | undefined): Promise<void> {
+    if (!this.freeLink(link)) return;
+    const backend = this.agent.serial;
+    if (!backend) return this.send({ t: 'serial-closed', link, error: `${APP_NAME} cannot open COM ports on this system.` });
+    if (!this.agent.allowSerial) return this.send({ t: 'serial-closed', link, error: `COM ports are turned off in ${APP_NAME}'s settings.` });
+    if (!validComPath(path)) return this.send({ t: 'serial-closed', link, error: `${String(path)} is not a COM port.` });
+    if (!validBaud(baud)) return this.send({ t: 'serial-closed', link, error: `${String(baud)} is not a baud rate.` });
+    const record: SerialLink = { kind: 'com', path: path.toUpperCase(), ...(name ? { name } : {}) };
+    this.serial.set(link, record);
+    let handle: SerialHandle;
+    try {
+      handle = await backend.open(record.path, baud);
+    } catch (error) {
+      if (this.serial.get(link) === record) this.serial.delete(link);
+      this.send({ t: 'serial-closed', link, error: describe(error) });
+      this.agent.changed();
+      return;
+    }
+    // Closed (or the page left) while it was opening.
+    if (this.serial.get(link) !== record || this.disposed) return handle.close();
+    record.handle = handle;
+    handle.onData = (bytes) => this.sendBytes(encodeSerial(link, bytes));
+    handle.onClose = (error) => {
+      if (this.serial.get(link) === record) this.serial.delete(link);
+      this.agent.record(`${short(this.origin)}: ${error}`, { level: 'warning' });
+      this.send({ t: 'serial-closed', link, error });
+    };
+    this.agent.record(`${short(this.origin)}: ${name ?? 'a part'} on ${record.path} at ${baud} baud.`);
+    this.send({ t: 'serial-opened', link });
+  }
+
+  private serialServe(link: number, port: number, name: string | undefined): void {
+    if (!this.freeLink(link)) return;
+    if (!Number.isInteger(port) || port < 0 || port > 65535) return this.send({ t: 'serial-closed', link, error: `bad port ${port}` });
+    const server = createServer((socket) => this.serialPeer(link, record, socket));
+    const record: ServedLink = { kind: 'tcp', port, ...(name ? { name } : {}), server, peers: new Set() };
+    this.serial.set(link, record);
+    const listen = (wanted: number) => server.listen({ port: wanted, host: '127.0.0.1' });
+    server.on('error', (error: NodeJS.ErrnoException) => {
+      // The wanted port is taken (another part, another program): any free one.
+      if (error.code === 'EADDRINUSE' && record.port !== 0 && !server.listening) {
+        record.port = 0;
+        return listen(0);
+      }
+      if (this.serial.get(link) === record) this.serial.delete(link);
+      this.send({ t: 'serial-closed', link, error: describe(error) });
+      this.agent.changed();
+    });
+    server.on('listening', () => {
+      if (this.serial.get(link) !== record) return void server.close();
+      record.port = (server.address() as { port: number }).port;
+      this.agent.record(`${short(this.origin)}: ${name ?? 'a part'} on localhost:${record.port}.`);
+      this.send({ t: 'serial-opened', link, port: record.port });
+    });
+    listen(port);
+  }
+
+  private serialPeer(link: number, record: ServedLink, socket: Socket): void {
+    if (this.serial.get(link) !== record || record.peers.size >= MAX_SERIAL_PEERS) {
+      socket.destroy();
+      return;
+    }
+    record.peers.add(socket);
+    socket.setNoDelay(true);
+    socket.on('data', (bytes: Buffer) => this.sendBytes(encodeSerial(link, bytes)));
+    socket.on('error', () => {});
+    socket.on('close', () => {
+      if (!record.peers.delete(socket) || this.serial.get(link) !== record) return;
+      this.send({ t: 'serial-peers', link, peers: record.peers.size });
+      this.agent.changed();
+    });
+    this.detail(`a program connected to localhost:${record.port}.`);
+    this.send({ t: 'serial-peers', link, peers: record.peers.size });
+    this.agent.changed();
+  }
+
+  private serialWrite(link: number, bytes: Uint8Array): void {
+    const record = this.serial.get(link);
+    if (record?.kind === 'com') record.handle?.write(bytes);
+    else if (record?.kind === 'tcp') for (const peer of record.peers) peer.write(bytes);
+  }
+
+  private serialBaud(link: number, baud: number): void {
+    const record = this.serial.get(link);
+    if (record?.kind === 'com' && validBaud(baud)) record.handle?.setBaud(baud);
+  }
+
+  private serialClose(link: number): void {
+    const record = this.serial.get(link);
+    if (!record) return;
+    this.serial.delete(link);
+    this.endSerial(record);
+    this.agent.changed();
+  }
+
+  private endSerial(record: SerialLink): void {
+    if (record.kind === 'com') record.handle?.close();
+    else {
+      record.server.close();
+      for (const peer of record.peers) peer.destroy();
+    }
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -667,8 +861,10 @@ class Session {
     for (const listener of this.listeners.values()) listener.server.close();
     for (const conn of this.conns.values()) conn.socket?.destroy();
     for (const socket of this.udp.values()) socket.close();
+    for (const record of this.serial.values()) this.endSerial(record);
     this.listeners.clear();
     this.conns.clear();
     this.udp.clear();
+    this.serial.clear();
   }
 }

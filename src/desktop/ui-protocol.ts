@@ -3,7 +3,7 @@ import type { ActivityEntry, SessionView } from '../agent.js';
 import type { Settings } from '../config.js';
 import type { ScannedNetwork } from '../protocol.js';
 
-export type { ActivityEntry, ListenerView, SessionView } from '../agent.js';
+export type { ActivityEntry, ListenerView, SerialView, SessionView } from '../agent.js';
 export type { Settings } from '../config.js';
 
 export interface UiState {

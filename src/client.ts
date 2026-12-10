@@ -10,6 +10,14 @@
  *   });
  *   link.attach(board);
  *   const site = await link.expose({ port: 80, lan: true }); // site.urls
+ *
+ * Serial (agents from 0.3): a part's UART on a real COM port, or on a TCP port for programs.
+ *
+ *   if (agent.supports('serial')) {
+ *     const ports = await agent.serialPorts();          // [{ path: 'COM5', label, kind }]
+ *     const com = await agent.openSerial('COM5', 9600);  // com.write(bytes), com.onData
+ *   }
+ *   const tcp = await agent.serveSerial({ port: 7001 }); // tcp.port: pyserial socket://localhost:7001
  */
 
 import { APP_NAME, COMMAND } from './brand.js';
@@ -17,18 +25,21 @@ import {
   decodeFrame,
   CLOSE_DENIED,
   DEFAULT_PORT,
+  encodeSerial,
   encodeTcp,
   encodeUdp,
   PROTOCOL_VERSION,
+  type AgentFeature,
   type AgentMessage,
   type ClientMessage,
   type ReadyInfo,
+  type SerialPortInfo,
   type ScannedNetwork,
   type UdpFrame,
 } from './protocol.js';
 
 export { DEFAULT_PORT, PROTOCOL_VERSION, percentToDbm } from './protocol.js';
-export type { ReadyInfo, ScannedNetwork } from './protocol.js';
+export type { AgentFeature, ReadyInfo, ScannedNetwork, SerialPortInfo } from './protocol.js';
 
 // ---- The parts of @hdevlop/esp32-wasm used here, by shape (Esp32Socket, UdpPacket, Esp32Board).
 
@@ -144,6 +155,8 @@ export class KahrabaAgent {
   private readonly conns = new Map<number, ConnHandler>();
   private readonly listeners = new Map<number, Exposure>();
   private readonly links = new Map<number, BoardLink>();
+  private readonly serial = new Map<number, SerialLink>();
+  private nextSerial = 1;
   private connecting: { resolve(status: 'ready' | 'pairing'): void; reject(error: Error): void }[] = [];
   private pairing: { resolve(): void; reject(error: Error): void } | undefined;
   /** What waits for the connection being opened: run once it is ready, or once it is not. */
@@ -182,6 +195,68 @@ export class KahrabaAgent {
     const id = this.nextId++;
     const reply = await this.request({ t: 'scan', id }, id);
     return reply.t === 'scan-result' ? reply.networks : [];
+  }
+
+  /** Whether the connected agent can do `feature` (false while not ready). */
+  supports(feature: AgentFeature): boolean {
+    return this.status === 'ready' && (this.info?.features?.includes(feature) ?? false);
+  }
+
+  /** This computer's COM ports (none when the agent cannot open them). */
+  async serialPorts(): Promise<SerialPortInfo[]> {
+    if (!this.supports('serial')) return [];
+    const id = this.nextId++;
+    const reply = await this.request({ t: 'serial-list', id }, id);
+    return reply.t === 'serial-ports' ? reply.ports : [];
+  }
+
+  /**
+   * Opens a COM port; rejects when it cannot (in use, unplugged...). `name` labels it in the
+   * agent's window, e.g. the part's "USB1".
+   */
+  openSerial(path: string, baud: number, options: { name?: string } = {}): Promise<SerialLink> {
+    const id = this.newSerialId();
+    return this.startSerial(new SerialLink(this, id, path), {
+      t: 'serial-open',
+      link: id,
+      path,
+      baud,
+      ...(options.name ? { name: options.name } : {}),
+    });
+  }
+
+  /**
+   * A serial link on a TCP port of this computer (localhost only): programs connect to it as
+   * to a serial port over the network. `port` is the one wanted (a free one when taken).
+   */
+  serveSerial(options: { port?: number; name?: string } = {}): Promise<SerialLink> {
+    const id = this.newSerialId();
+    return this.startSerial(new SerialLink(this, id, 'tcp'), {
+      t: 'serial-serve',
+      link: id,
+      port: options.port ?? 0,
+      ...(options.name ? { name: options.name } : {}),
+    });
+  }
+
+  private newSerialId(): number {
+    // u16 ids, skipping any still open after a wrap.
+    do this.nextSerial = (this.nextSerial % 0xffff) + 1;
+    while (this.serial.has(this.nextSerial));
+    return this.nextSerial;
+  }
+
+  private startSerial(link: SerialLink, message: ClientMessage): Promise<SerialLink> {
+    if (this.status !== 'ready') return Promise.reject(new Error(`${APP_NAME} is not connected.`));
+    this.serial.set(link.id, link);
+    const opened = link.opening();
+    this.send(message);
+    return opened;
+  }
+
+  /** @internal */
+  dropSerial(link: SerialLink): void {
+    if (this.serial.get(link.id) === link) this.serial.delete(link.id);
   }
 
   /** A link for one board: pass link.hooks to Esp32Board.load, then link.attach(board). */
@@ -329,6 +404,9 @@ export class KahrabaAgent {
     const exposures = [...this.listeners.values()];
     this.listeners.clear();
     for (const exposure of exposures) exposure.lost();
+    const serial = [...this.serial.values()];
+    this.serial.clear();
+    for (const link of serial) link.ended(`${APP_NAME} disconnected`);
     this.settleWaiting(false);
   }
 
@@ -358,6 +436,7 @@ export class KahrabaAgent {
         this.pairing = undefined;
         return;
       case 'scan-result':
+      case 'serial-ports':
       case 'listening':
         this.requests.get(message.id)?.resolve(message);
         this.requests.delete(message.id);
@@ -385,6 +464,18 @@ export class KahrabaAgent {
         handler?.closed(message.error);
         return;
       }
+      case 'serial-opened':
+        this.serial.get(message.link)?.opened(message.port);
+        return;
+      case 'serial-peers':
+        this.serial.get(message.link)?.setPeers(message.peers);
+        return;
+      case 'serial-closed': {
+        const link = this.serial.get(message.link);
+        this.serial.delete(message.link);
+        link?.ended(message.error);
+        return;
+      }
     }
   }
 
@@ -392,6 +483,7 @@ export class KahrabaAgent {
     const frame = decodeFrame(data);
     if (frame?.kind === 'tcp') this.conns.get(frame.conn)?.data(frame.bytes);
     else if (frame?.kind === 'udp') this.links.get(frame.link)?.deliver(frame);
+    else if (frame?.kind === 'serial') this.serial.get(frame.link)?.onData?.(frame.bytes);
   }
 }
 
@@ -590,6 +682,88 @@ export class Exposure {
     this.active = false;
     this.urls = [];
     this.link.forget(this);
+    this.onChange?.();
+  }
+}
+
+// ---- Serial
+
+/** A COM port the agent opened, or a TCP port programs reach a part's UART by. */
+export class SerialLink {
+  state: 'opening' | 'open' | 'closed' = 'opening';
+  /** A served link's TCP port on this computer, once open. */
+  port: number | undefined;
+  /** Programs connected to a served link. */
+  peers = 0;
+  /** Why it closed on its own (unplugged, agent gone...); unset after close(). */
+  error: string | undefined;
+  /** Bytes from the COM port, or from the programs connected. */
+  onData: ((bytes: Uint8Array) => void) | undefined;
+  /** It ended without close(): the device was unplugged, the agent quit... */
+  onClose: ((error: string | undefined) => void) | undefined;
+  /** state, port, peers or error changed. */
+  onChange: (() => void) | undefined;
+  private settle: { resolve(link: SerialLink): void; reject(error: Error): void } | undefined;
+
+  /** @internal */
+  constructor(
+    private readonly agent: KahrabaAgent,
+    readonly id: number,
+    /** "COM5", or "tcp" for a served link. */
+    readonly target: string,
+  ) {}
+
+  /** @internal */
+  opening(): Promise<SerialLink> {
+    return new Promise((resolve, reject) => (this.settle = { resolve, reject }));
+  }
+
+  /** @internal */
+  opened(port: number | undefined): void {
+    if (this.state !== 'opening') return;
+    this.state = 'open';
+    this.port = port;
+    this.settle?.resolve(this);
+    this.settle = undefined;
+    this.onChange?.();
+  }
+
+  /** @internal */
+  setPeers(peers: number): void {
+    this.peers = peers;
+    this.onChange?.();
+  }
+
+  /** @internal Closed by the agent's side. */
+  ended(error: string | undefined): void {
+    if (this.state === 'closed') return;
+    const wasOpen = this.state === 'open';
+    this.state = 'closed';
+    this.error = error;
+    this.peers = 0;
+    this.settle?.reject(new Error(error ?? 'Closed.'));
+    this.settle = undefined;
+    if (wasOpen) this.onClose?.(error);
+    this.onChange?.();
+  }
+
+  write(bytes: Uint8Array): void {
+    if (this.state === 'open' && bytes.length) this.agent.sendBinary(encodeSerial(this.id, bytes));
+  }
+
+  /** A COM port's new speed (a served link has none). */
+  setBaud(baud: number): void {
+    if (this.state === 'open') this.agent.send({ t: 'serial-baud', link: this.id, baud });
+  }
+
+  close(): void {
+    if (this.state === 'closed') return;
+    this.agent.send({ t: 'serial-close', link: this.id });
+    this.agent.dropSerial(this);
+    this.state = 'closed';
+    this.error = undefined;
+    this.settle?.reject(new Error('Closed.'));
+    this.settle = undefined;
     this.onChange?.();
   }
 }

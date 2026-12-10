@@ -106,6 +106,32 @@ function sites(s: UiState): string {
     </section>`;
 }
 
+function serial(s: UiState): string {
+  const rows: string[] = [];
+  for (const session of s.sessions) {
+    if (session.state !== 'ready') continue;
+    for (const link of session.serial ?? []) {
+      const tcp = link.target.startsWith('localhost:');
+      const peers = link.peers ?? 0;
+      rows.push(`
+        <div class="site">
+          <div class="site-head">
+            <span class="site-name">${esc(link.name ?? 'Part')}</span>
+            <code class="grow" title="${esc(link.target)}">${esc(link.target)}</code>
+            ${tcp ? `<span class="muted small">${peers ? plural(peers, 'program') : 'no program yet'}</span>` : ''}
+            ${tcp ? `<button class="icon" data-action="copy" data-url="${esc(`socket://${link.target}`)}" title="Copy the address for pyserial">${ICON.copy}</button>` : ''}
+          </div>
+        </div>`);
+    }
+  }
+  if (!rows.length) return '';
+  return `
+    <section class="card">
+      <h2>Serial</h2>
+      ${rows.join('')}
+    </section>`;
+}
+
 function connected(s: UiState): string {
   const ready = s.sessions.filter((session) => session.state === 'ready');
   if (!ready.length) {
@@ -142,6 +168,7 @@ function settingsCard(s: UiState): string {
       ${toggle('startWithWindows', s.settings.startWithWindows, 'Start with Windows', s.installed ? 'Waits in the tray when you sign in.' : `Once ${APP_NAME} is installed.`, !s.installed)}
       ${toggle('allowLan', s.settings.allowLan, 'Phones can open ESP pages', 'Devices on your WiFi can open what boards serve.')}
       ${toggle('allowLoopback', s.settings.allowLoopback, 'Sketches can reach this PC', 'Only for a server on this computer at 127.0.0.1.')}
+      ${toggle('allowSerial', s.settings.allowSerial, 'Pages can use COM ports', 'Simulated parts talk to USB adapters and boards plugged in here.')}
     </section>`;
 }
 
@@ -239,6 +266,7 @@ function render(): void {
         ['requests', requests(s)],
         ['connected', connected(s)],
         ['sites', sites(s)],
+        ['serial', serial(s)],
       ];
   const keys = parts.map(([key]) => key).join();
   if (app.dataset.keys !== keys) {

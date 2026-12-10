@@ -5,8 +5,8 @@ devices on their own, so a page alone cannot connect a simulated circuit to the 
 does it for the page, once you allow that page.
 
 Today it connects simulated ESP32 boards
-([@hdevlop/esp32-wasm](https://www.npmjs.com/package/@hdevlop/esp32-wasm)) to the real network.
-Each new kind of bridge is added to this same agent, so you install one program and allow each
+([@hdevlop/esp32-wasm](https://www.npmjs.com/package/@hdevlop/esp32-wasm)) to the real network,
+and simulated serial parts (a USB serial adapter, an HC-05) to real COM ports. Each new kind of bridge is added to this same agent, so you install one program and allow each
 page once.
 
 **Formerly espagent.** Installing Kahraba Agent removes espagent and keeps the pages it allowed
@@ -22,6 +22,23 @@ With the agent running, a sketch in the browser can:
   because the agent forwards raw TCP.
 - **reach real servers**: `WiFiClient`, `HTTPClient`, MQTT, raw TCP and UDP go out through your
   computer, with no CORS limits, to the internet or to devices on your LAN
+
+## Serial parts on real COM ports
+
+A simulated part's UART can reach:
+
+- **a real COM port** (Windows): a USB serial adapter, a real Arduino plugged in by USB, a
+  Bluetooth serial port. It works in every browser, and the page needs no port picker. The
+  agent opens the port at 8N1, with DTR and RTS on like the Arduino IDE, so a real Uno restarts
+  when the port opens.
+- **a TCP port on this computer**, for programs: pyserial opens it as
+  `serial.serial_for_url("socket://localhost:7001")`, PuTTY as a Raw connection, Node-RED with
+  its TCP nodes. No driver to install. Every program connected hears the part, and the part
+  hears all of them.
+
+A COM port can be held by one program at a time: close the Arduino IDE's serial monitor before
+the page opens the same port. Programs that only take a COM port (not a TCP address) need a
+virtual pair from a virtual serial port driver, or two USB serial adapters wired TX to RX.
 
 ## The Windows app
 
@@ -65,6 +82,7 @@ executable on its first run, so that first start takes several seconds.
 ```sh
 bunx @hdevlop/kahraba-agent          # or a downloaded CLI build, e.g. kahraba-agent-linux-x64
 kahraba-agent scan                   # check that WiFi scanning works on this computer
+kahraba-agent ports                  # the COM ports pages can open (Windows)
 ```
 
 It listens on `ws://127.0.0.1:47321`, only on this computer.
@@ -73,6 +91,7 @@ It listens on `ws://127.0.0.1:47321`, only on this computer.
 |---|---|
 | `--port <n>` | Use another WebSocket port. |
 | `--allow-loopback` | Let sketches reach `127.0.0.1` (see Security). |
+| `--no-serial` | Keep pages off this computer's COM ports. |
 | `--verbose` | Log every connection. |
 
 ## Pairing
@@ -124,6 +143,15 @@ Keep the board running (`runUntil`) as usual. Connections are served between run
   `port`. `name` labels it in the agent's window. With `lan`, phones can open it too, unless
   the person turned that off in the agent. A request that arrives while the sketch is not on
   WiFi, or has no server on that port, gets a 503 page explaining why.
+- **`agent.supports('serial')`** says whether this agent can open COM ports (Windows, turned
+  on in its settings); `'serial-tcp'` whether it serves serial links as TCP ports (0.3 and
+  later).
+- **`agent.serialPorts()`** lists COM ports: `{ path: 'COM5', kind: 'usb', label }`. `kind` is
+  `usb`, `bluetooth`, `virtual` (with the `partner` end of the pair), `builtin` or `other`.
+- **`agent.openSerial(path, baud, { name })`** and **`agent.serveSerial({ port, name })`**
+  resolve a `SerialLink`: `write(bytes)`, `onData`, `setBaud(baud)`, `close()`. `onClose` tells
+  why it ended on its own (unplugged, the agent quit). A served link has `port` and `peers`,
+  the programs connected; `port` is the one asked for, or a free one when it is taken.
 - **`toWifiNetworks(scan, passwords)`** turns scan results into the board's `networks`. The board
   checks passwords against what the page gives it, so ask the person for the password of the
   network the sketch joins.
@@ -134,6 +162,8 @@ Keep the board running (`runUntil`) as usual. Connections are served between run
   browser always sends the page's origin with a WebSocket, and a page cannot forge it.
 - Opening the sketch to the LAN (`lan: true`) is something the page asks for explicitly.
   Windows may show a firewall prompt the first time.
+- COM ports: a paired page can open any COM port it lists. Turn that off in the app's
+  settings, or with `--no-serial`. Serial links served as TCP ports listen on 127.0.0.1 only.
 - Sketches cannot reach this computer's loopback (`localhost`, `127.0.0.1`) unless you pass
   `--allow-loopback`, so a page cannot use the agent to reach services that only listen
   locally. This matches a real ESP32, where `localhost` is the board itself: a broker on this
@@ -146,6 +176,8 @@ Keep the board running (`runUntil`) as usual. Connections are served between run
 | Windows | `netsh wlan` | Windows 11 may require Location to be on for desktop apps. |
 | Linux | `nmcli` (NetworkManager) | |
 | macOS | `system_profiler` | No BSSID. Names may be hidden without location access. |
+
+COM ports open on Windows only, for now; serial links as TCP ports work everywhere.
 
 Browsers: Chrome and Edge allow a page served over HTTPS to connect to the agent, and may ask
 once for permission to reach local network devices. Safari may block it.

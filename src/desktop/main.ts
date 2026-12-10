@@ -147,6 +147,7 @@ const agent = new Agent({
   version,
   allowLoopback: config.settings().allowLoopback,
   allowLan: config.settings().allowLan,
+  allowSerial: config.settings().allowSerial,
   log: writeLog,
   // The window shows the code; nothing to print.
   onPairingCode: () => {},
@@ -364,7 +365,14 @@ function applySetting(key: keyof Settings, value: boolean): void {
   config.setSetting(key, value);
   if (key === 'allowLan') agent.allowLan = value;
   if (key === 'allowLoopback') agent.allowLoopback = value;
-  agent.record(`${key === 'startWithWindows' ? 'Start with Windows' : key === 'allowLan' ? 'Network access for ESP pages' : 'Localhost access'} ${value ? 'on' : 'off'}.`);
+  if (key === 'allowSerial') agent.allowSerial = value;
+  const names: Record<keyof Settings, string> = {
+    startWithWindows: 'Start with Windows',
+    allowLan: 'Network access for ESP pages',
+    allowLoopback: 'Localhost access',
+    allowSerial: 'COM ports for pages',
+  };
+  agent.record(`${names[key]} ${value ? 'on' : 'off'}.`);
 }
 
 async function quit(): Promise<void> {

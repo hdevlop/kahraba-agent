@@ -1,6 +1,6 @@
 /**
  * What the agent and the page say to each other over one WebSocket. Control messages are JSON
- * text frames; bytes travel in binary frames (see encodeTcp, encodeUdp). Shared by the agent
+ * text frames; bytes travel in binary frames (see encodeTcp, encodeUdp, encodeSerial). Shared by the agent
  * and the browser client, so nothing here may use Node or Bun APIs.
  */
 
@@ -20,6 +20,21 @@ export interface ScannedNetwork {
   readonly secured: boolean;
 }
 
+/** A COM port on this computer. */
+export interface SerialPortInfo {
+  /** "COM5". */
+  readonly path: string;
+  /** usb: a USB serial chip or a board's own USB; virtual: one end of a virtual pair. */
+  readonly kind: 'usb' | 'bluetooth' | 'virtual' | 'builtin' | 'other';
+  /** What Windows calls it, e.g. "USB-SERIAL CH340 (COM5)"; the path when it has no name. */
+  readonly label: string;
+  /** The other end of a virtual pair: what to open in the other program. */
+  readonly partner?: string;
+}
+
+/** What an agent can do beyond the network (ReadyInfo.features). */
+export type AgentFeature = 'serial' | 'serial-tcp';
+
 /**
  * Connection ids: the page numbers the connections it dials with odd ids, the agent numbers the
  * ones it accepts with even ids, so neither side has to ask the other.
@@ -37,7 +52,21 @@ export type ClientMessage =
   | { t: 'dial'; conn: number; host: string; port: number; tls: boolean }
   /** An accepted connection has nowhere to go (nothing listens in the sketch). */
   | { t: 'refuse'; conn: number }
-  | { t: 'close'; conn: number };
+  | { t: 'close'; conn: number }
+  | { t: 'serial-list'; id: number }
+  /**
+   * Opens a COM port as serial link `link` (the page numbers them, 1 to 65535). `name` labels
+   * it in the agent's window (the part, e.g. "USB1").
+   */
+  | { t: 'serial-open'; link: number; path: string; baud: number; name?: string }
+  /**
+   * Serial link `link` as a TCP port on this computer (127.0.0.1 only), for programs that
+   * speak serial over TCP (pyserial's socket://, PuTTY raw...). `port` is the one wanted; a
+   * free one when it is taken or 0.
+   */
+  | { t: 'serial-serve'; link: number; port: number; name?: string }
+  | { t: 'serial-baud'; link: number; baud: number }
+  | { t: 'serial-close'; link: number };
 
 export interface ReadyInfo {
   readonly v: number;
@@ -46,6 +75,8 @@ export interface ReadyInfo {
   readonly platform: string;
   /** The computer's IPv4 addresses on its networks (what phones on the LAN reach it by). */
   readonly addresses: readonly string[];
+  /** Missing on agents before 0.3. */
+  readonly features?: readonly AgentFeature[];
 }
 
 export type AgentMessage =
@@ -58,6 +89,13 @@ export type AgentMessage =
   | { t: 'accepted'; listener: number; conn: number; remote: string }
   | { t: 'dialed'; conn: number }
   | { t: 'closed'; conn: number; error?: string }
+  | { t: 'serial-ports'; id: number; ports: SerialPortInfo[] }
+  /** The link is open; `port` is the TCP port of a served link. */
+  | { t: 'serial-opened'; link: number; port?: number }
+  /** How many programs are connected to a served link. */
+  | { t: 'serial-peers'; link: number; peers: number }
+  /** It could not open, or it ended (the device was unplugged...). */
+  | { t: 'serial-closed'; link: number; error?: string }
   /** A request failed (id set), or the agent could not make sense of a message. */
   | { t: 'error'; id?: number; message: string };
 
@@ -65,6 +103,7 @@ export type AgentMessage =
 
 export const FRAME_TCP = 1;
 export const FRAME_UDP = 2;
+export const FRAME_SERIAL = 3;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -105,7 +144,19 @@ export function encodeUdp(frame: UdpFrame): Uint8Array {
   return out;
 }
 
-export type Frame = { kind: 'tcp'; conn: number; bytes: Uint8Array } | ({ kind: 'udp' } & UdpFrame);
+/** [3][link u16][bytes] */
+export function encodeSerial(link: number, bytes: Uint8Array): Uint8Array {
+  const frame = new Uint8Array(3 + bytes.length);
+  frame[0] = FRAME_SERIAL;
+  new DataView(frame.buffer).setUint16(1, link);
+  frame.set(bytes, 3);
+  return frame;
+}
+
+export type Frame =
+  | { kind: 'tcp'; conn: number; bytes: Uint8Array }
+  | ({ kind: 'udp' } & UdpFrame)
+  | { kind: 'serial'; link: number; bytes: Uint8Array };
 
 /** undefined when the frame is malformed. */
 export function decodeFrame(data: Uint8Array): Frame | undefined {
@@ -124,6 +175,9 @@ export function decodeFrame(data: Uint8Array): Frame | undefined {
       host: decoder.decode(data.subarray(8, 8 + hostLength)),
       bytes: data.subarray(8 + hostLength),
     };
+  }
+  if (data[0] === FRAME_SERIAL && data.length >= 3) {
+    return { kind: 'serial', link: view.getUint16(1), bytes: data.subarray(3) };
   }
   return undefined;
 }

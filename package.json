@@ -1,7 +1,7 @@
 {
   "name": "@hdevlop/kahraba-agent",
-  "version": "0.2.0",
-  "description": "KahrabaLab's local agent: connects circuits simulated in the browser to this computer. Today simulated ESP32 boards (@hdevlop/esp32-wasm) reach the real network: real WiFi scans, the sketch's web server on a real port, real TCP and UDP",
+  "version": "0.3.0",
+  "description": "KahrabaLab's local agent: connects circuits simulated in the browser to this computer. Simulated ESP32 boards (@hdevlop/esp32-wasm) reach the real network, and simulated serial parts reach real COM ports or TCP ports",
   "type": "module",
   "license": "MIT",
   "main": "./dist/client.js",
@@ -32,5 +32,5 @@
     "qrcode-generator": "^2.0.4",
     "typescript": "^5.9.0"
   },
-  "keywords": ["kahrabalab", "esp32", "arduino", "simulator", "agent", "wifi", "bridge"]
+  "keywords": ["kahrabalab", "esp32", "arduino", "simulator", "agent", "wifi", "bridge", "serial", "com-port"]
 }

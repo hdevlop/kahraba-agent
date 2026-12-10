@@ -30,9 +30,11 @@ export interface Settings {
   allowLan: boolean;
   /** Sketches may reach this computer's 127.0.0.1. */
   allowLoopback: boolean;
+  /** Pages may open this computer's COM ports. */
+  allowSerial: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { startWithWindows: false, allowLan: true, allowLoopback: false };
+export const DEFAULT_SETTINGS: Settings = { startWithWindows: false, allowLan: true, allowLoopback: false, allowSerial: true };
 
 interface ConfigFile {
   /** Web origins allowed to use the agent, e.g. "https://example.com". */

@@ -5,13 +5,16 @@ import { APP_NAME, COMMAND } from './brand.js';
 import { adoptLegacyConfig, CONFIG_PATH, ConfigStore, normalizeOrigin } from './config.js';
 import { DEFAULT_PORT } from './protocol.js';
 import { scanWifi } from './scan.js';
+import { systemSerial } from './serial/index.js';
 
 const HELP = `${COMMAND} ${version}: connects circuits simulated in your browser to this computer.
-Today ESP32 boards reach the real network: WiFi scans, web servers, TCP and UDP.
+ESP32 boards reach the real network (WiFi scans, web servers, TCP and UDP); serial parts
+reach COM ports (Windows), or TCP ports that programs open as serial ports.
 
 Usage:
   ${COMMAND} [options]          run the agent
   ${COMMAND} scan               list the WiFi networks this computer sees
+  ${COMMAND} ports              list the COM ports pages can open
   ${COMMAND} origins            list the pages allowed to use the agent
   ${COMMAND} allow <origin>     allow a page without pairing (e.g. https://example.com)
   ${COMMAND} revoke <origin>    take a page's permission away
@@ -19,6 +22,7 @@ Usage:
 Options:
   --port <n>          WebSocket port on 127.0.0.1 (default ${DEFAULT_PORT})
   --allow-loopback    let sketches reach this computer's 127.0.0.1
+  --no-serial         keep pages off this computer's COM ports
   --verbose           log every connection
   --version, --help
 
@@ -57,6 +61,14 @@ if (command === 'scan') {
   } catch (error) {
     fail((error as Error).message);
   }
+} else if (command === 'ports') {
+  const serial = systemSerial();
+  if (!serial) fail(`opening COM ports is not supported on ${process.platform} yet.`);
+  const ports = await serial.list();
+  if (!ports.length) console.log('No COM ports.');
+  for (const port of ports) {
+    console.log(`${port.path.padEnd(6)}  ${port.kind.padEnd(9)}  ${port.label}${port.partner ? `  (pair: ${port.partner})` : ''}`);
+  }
 } else if (command === 'origins') {
   const origins = config.origins();
   console.log(origins.length ? origins.join('\n') : 'No pages are allowed yet.');
@@ -71,7 +83,7 @@ if (command === 'scan') {
   const portIndex = args.indexOf('--port');
   const port = portIndex >= 0 ? Number(args[portIndex + 1]) : DEFAULT_PORT;
   if (!Number.isInteger(port) || port < 0 || port > 65535) fail('--port needs a number from 0 to 65535.');
-  const known = new Set(['--port', '--allow-loopback', '--verbose']);
+  const known = new Set(['--port', '--allow-loopback', '--no-serial', '--verbose']);
   for (const flag of flags) if (!known.has(flag)) fail(`unknown option ${flag} (see --help)`);
 
   const agent = new Agent({
@@ -79,6 +91,7 @@ if (command === 'scan') {
     config,
     version,
     allowLoopback: flags.has('--allow-loopback'),
+    allowSerial: !flags.has('--no-serial'),
     verbose: flags.has('--verbose'),
   });
   try {
