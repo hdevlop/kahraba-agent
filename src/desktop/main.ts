@@ -225,19 +225,27 @@ function uiState(): UiState {
   };
 }
 
-// ---- Updates: looked for at start and daily, installed when the person clicks Update
+// ---- Updates: looked for at start, each time the window opens and daily, installed when
+// the person clicks Update
 
 const UPDATE_FIRST_CHECK_MS = 10_000;
 const UPDATE_CHECK_EVERY_MS = 24 * 60 * 60_000;
+// Only the installed copy updates itself: a portable or development run stays as it is.
+const updates = isInstalledCopy();
 let update: { found: Update; view: NonNullable<UiState['update']> } | undefined;
+let checking = false;
 
 async function lookForUpdate(): Promise<void> {
+  if (!updates || checking) return;
+  checking = true;
   let found: Update | undefined;
   try {
     found = await checkForUpdate(version);
   } catch (error) {
     writeLog(`update check: ${(error as Error).message}`);
     return;
+  } finally {
+    checking = false;
   }
   if (!found || found.version === update?.found.version || update?.view.state === 'downloading') return;
   update = { found, view: { version: found.version, state: 'available' } };
@@ -263,8 +271,7 @@ async function installUpdate(): Promise<void> {
   }
 }
 
-// Only the installed copy updates itself: a portable or development run stays as it is.
-if (isInstalledCopy()) {
+if (updates) {
   // What an earlier update downloaded, once it has finished installing.
   setTimeout(() => {
     try {
@@ -330,6 +337,9 @@ function launchWindow(): void {
 }
 
 function openWindow(): void {
+  // Opening the window (from the tray, or by starting the agent again) looks for an update
+  // too, so a new release shows without waiting for the daily look.
+  void lookForUpdate();
   if (!trayReady) {
     pendingOpen = true;
     return;
