@@ -32,9 +32,11 @@ export interface Settings {
   allowLoopback: boolean;
   /** Pages may open this computer's COM ports. */
   allowSerial: boolean;
+  /** Run the MQTT broker sketches reach at broker.kahraba:1883. */
+  allowMqtt: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { startWithWindows: false, allowLan: true, allowLoopback: false, allowSerial: true };
+export const DEFAULT_SETTINGS: Settings = { startWithWindows: false, allowLan: true, allowLoopback: false, allowSerial: true, allowMqtt: true };
 
 interface ConfigFile {
   /** Web origins allowed to use the agent, e.g. "https://example.com". */

@@ -418,6 +418,38 @@ describe('the broker in the agent', () => {
     const { client } = startAgent(false);
     await client.connect();
     expect(client.supports('mqtt-broker')).toBe(false);
-    expect(client.mqttPublish('t', 'x')).rejects.toThrow('Update Kahraba Agent to 0.6 or later.');
+    await expect(client.mqttPublish('t', 'x')).rejects.toThrow("Kahraba Agent's MQTT broker is turned off.");
+    const socket = new ByteSocket('broker.kahraba', 1883);
+    client.link().attach(board).hooks.tcpConnect(socket);
+    await until(() => socket.state === 'closed');
+  });
+
+  it('turns the broker off and on again, and has connected pages reconnect to learn it', async () => {
+    const config = new ConfigStore();
+    config.approve(ORIGIN);
+    const agent = new Agent({ port: 0, config, log: () => {} }).start();
+    cleanup.push(() => agent.stop());
+    const client = new KahrabaAgent({ url: `ws://127.0.0.1:${agent.port}`, WebSocket: pageSocket(ORIGIN), reconnect: 50 });
+    cleanup.push(() => client.close());
+    await client.connect();
+    await client.mqttSubscribe('t');
+    const socket = new ByteSocket('broker.kahraba', 1883);
+    client.link().attach(board).hooks.tcpConnect(socket);
+    await until(() => socket.state === 'open');
+    socket.write(connectPacket('board'));
+    await until(() => agent.snapshot().mqttClients.length === 1);
+
+    agent.setMqtt(false);
+    expect(agent.snapshot().mqttClients).toEqual([]);
+    await until(() => client.status === 'ready' && !client.supports('mqtt-broker'));
+    await expect(client.mqttPublish('t', 'x')).rejects.toThrow("Kahraba Agent's MQTT broker is turned off.");
+
+    agent.setMqtt(true);
+    await until(() => client.status === 'ready' && client.supports('mqtt-broker'));
+    const got: string[] = [];
+    client.onMqttMessage = (message) => got.push(message.payload);
+    await Bun.sleep(50);
+    await client.mqttPublish('t', 'back');
+    await until(() => got.includes('back'));
   });
 });

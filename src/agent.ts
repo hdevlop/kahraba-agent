@@ -202,7 +202,8 @@ export class Agent {
   allowLan: boolean;
   allowSerial: boolean;
   readonly serial: SerialBackend | undefined;
-  readonly broker: MqttBroker | undefined;
+  /** The MQTT broker at broker.kahraba:1883, while it is turned on. */
+  broker: MqttBroker | undefined;
   /** Something the window shows changed. */
   onChange: (() => void) | undefined;
   private server: Server<SocketData> | undefined;
@@ -217,15 +218,32 @@ export class Agent {
     this.allowLan = options.allowLan ?? true;
     this.allowSerial = options.allowSerial ?? true;
     this.serial = options.serial === null ? undefined : (options.serial ?? systemSerial());
-    if (options.mqtt !== false) {
-      const broker = new MqttBroker({ log: (line) => this.record(line, { detail: true }) });
-      broker.onChange = () => {
-        const clients = broker.clientIds();
-        for (const session of this.sessions) session.mqttClients(clients);
-        this.changed();
-      };
-      this.broker = broker;
-    }
+    if (options.mqtt !== false) this.broker = this.createBroker();
+  }
+
+  private createBroker(): MqttBroker {
+    const broker = new MqttBroker({ log: (line) => this.record(line, { detail: true }) });
+    broker.onChange = () => {
+      if (this.broker !== broker) return;
+      const clients = broker.clientIds();
+      for (const session of this.sessions) session.mqttClients(clients);
+      this.changed();
+    };
+    return broker;
+  }
+
+  /**
+   * Turns the MQTT broker on or off. Turning it off disconnects the sketches on it. Pages
+   * learn what the agent offers when they connect, so the connected ones are sent to
+   * connect again; their clients do so by themselves.
+   */
+  setMqtt(on: boolean): void {
+    if (on === !!this.broker) return;
+    const old = this.broker;
+    this.broker = on ? this.createBroker() : undefined;
+    old?.close();
+    for (const session of [...this.sessions]) session.reconnect();
+    this.changed();
   }
 
   /** What pages may use now, beyond the network. */
@@ -729,7 +747,10 @@ class Session {
     if (conn % 2 !== 1 || this.conns.has(conn)) return this.send({ t: 'closed', conn, error: 'bad connection id' });
     if (this.conns.size >= MAX_CONNECTIONS) return this.send({ t: 'closed', conn, error: 'too many connections' });
     if (!Number.isInteger(port) || port < 1 || port > 65535) return this.send({ t: 'closed', conn, error: `bad port ${port}` });
-    if (this.agent.broker && typeof host === 'string' && host.toLowerCase() === BROKER_HOST) return this.dialBroker(conn, port, tls);
+    if (typeof host === 'string' && host.toLowerCase() === BROKER_HOST) {
+      if (!this.agent.broker) return this.send({ t: 'closed', conn, error: `${APP_NAME}'s MQTT broker is turned off.` });
+      return this.dialBroker(conn, port, tls);
+    }
     const record: Conn = { socket: undefined, done: false };
     this.conns.set(conn, record);
     let address: string;
@@ -1008,6 +1029,13 @@ class Session {
     else if (message.t === 'mqtt-unsubscribe') this.mqtt.unsubscribe(message.filter);
     else error = this.mqtt.publish(message.topic, message.payload, message.retain);
     this.send(error ? { t: 'error', id: message.id, message: error } : { t: 'mqtt-ok', id: message.id });
+  }
+
+  /** Asks the page to connect again, to learn what the agent offers now. */
+  reconnect(): void {
+    if (this.state !== 'ready' || this.disposed) return;
+    this.mqtt = undefined;
+    this.ws.close(1012, 'settings changed');
   }
 
   /** Who is on the broker now, for a page that uses it. */

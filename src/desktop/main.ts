@@ -150,6 +150,7 @@ const agent = new Agent({
   allowLoopback: config.settings().allowLoopback,
   allowLan: config.settings().allowLan,
   allowSerial: config.settings().allowSerial,
+  mqtt: config.settings().allowMqtt,
   log: writeLog,
   // The window shows the code; nothing to print.
   onPairingCode: () => {},
@@ -451,11 +452,13 @@ function applySetting(key: keyof Settings, value: boolean): void {
   if (key === 'allowLan') agent.allowLan = value;
   if (key === 'allowLoopback') agent.allowLoopback = value;
   if (key === 'allowSerial') agent.allowSerial = value;
+  if (key === 'allowMqtt') agent.setMqtt(value);
   const names: Record<keyof Settings, string> = {
     startWithWindows: 'Start with Windows',
     allowLan: 'Network access for ESP pages',
     allowLoopback: 'Localhost access',
     allowSerial: 'COM ports for pages',
+    allowMqtt: 'MQTT broker',
   };
   agent.record(`${names[key]} ${value ? 'on' : 'off'}.`);
 }

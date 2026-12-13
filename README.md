@@ -85,8 +85,9 @@ shortcut, an entry in Settings › Apps for uninstalling, and the `kahraba://` l
   settings and allowed pages. Nothing is installed without that click.
 - **Minimizing or closing** the window sends it to the tray; the agent keeps running.
 - **A page asking to connect** opens the window by itself.
-- **Settings:** Start with Windows (off by default), whether phones can open ESP pages (on), and
-  whether sketches can reach this PC's localhost (off).
+- **Settings:** Start with Windows (off by default), whether phones can open ESP pages (on),
+  whether sketches can reach this PC's localhost (off), whether pages can use COM ports (on), and
+  the MQTT broker (on). Turning the broker on or off makes connected pages reconnect.
 - **From a web page:** a link to `kahraba://start` starts the agent in the tray, and
   `kahraba://open` opens its window. The browser asks for permission first.
 

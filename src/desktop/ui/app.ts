@@ -217,6 +217,7 @@ function settingsCard(s: UiState): string {
       ${toggle('allowLan', s.settings.allowLan, 'Phones can open ESP pages', 'Devices on your WiFi can open what boards serve.')}
       ${toggle('allowLoopback', s.settings.allowLoopback, 'Sketches can reach this PC', 'Only for a server on this computer at 127.0.0.1.')}
       ${toggle('allowSerial', s.settings.allowSerial, 'Pages can use COM ports', 'Simulated parts talk to USB adapters and boards plugged in here.')}
+      ${toggle('allowMqtt', s.settings.allowMqtt, 'MQTT broker', 'Sketches reach it at broker.kahraba:1883.')}
     </section>`;
 }
 

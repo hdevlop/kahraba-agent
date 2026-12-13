@@ -322,7 +322,11 @@ export class KahrabaAgent {
   }
 
   private async mqttRequest(message: ClientMessage & { id: number }): Promise<void> {
-    if (this.status === 'ready' && !this.supports('mqtt-broker')) throw new Error(`Update ${APP_NAME} to 0.6 or later.`);
+    if (this.status === 'ready' && !this.supports('mqtt-broker')) {
+      const [major = 0, minor = 0] = (this.info?.version ?? '').split('.').map(Number);
+      const old = major === 0 && minor < 6;
+      throw new Error(old ? `Update ${APP_NAME} to 0.6 or later.` : `${APP_NAME}'s MQTT broker is turned off.`);
+    }
     await this.request(message, message.id);
   }
 
