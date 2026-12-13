@@ -20,7 +20,7 @@ interface Browser {
 }
 
 /** Chrome where Windows installs it, for everyone or for this user. */
-function findChrome(): string | undefined {
+export function findChrome(): string | undefined {
   const roots = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], LOCAL];
   for (const root of roots) {
     if (!root) continue;

@@ -21,7 +21,7 @@ import { Agent, type ExtensionData } from '../agent.js';
 import { APP_NAME, COMMAND, LINK_SCHEME } from '../brand.js';
 import { adoptLegacyConfig, CONFIG_PATH, ConfigStore, type Settings } from '../config.js';
 import { DEFAULT_PORT, type ScannedNetwork } from '../protocol.js';
-import { openAppWindow } from './app-window.js';
+import { findChrome, openAppWindow } from './app-window.js';
 import type { TrayStatus } from './icons.js';
 import {
   DATA_DIR,
@@ -251,15 +251,24 @@ let toldAboutTray = false;
 
 function launchWindow(): void {
   const url = `http://127.0.0.1:${agent.port}/ui/?k=${token}`;
+  // Edge, or Chrome where Edge was removed (Windows LTSC, IoT): both make the same windows.
   const edge = findEdge();
-  if (!edge) {
-    // Any browser will do, without the tray behaviour.
-    spawn('explorer.exe', [url], { detached: true, stdio: 'ignore' }).unref();
+  const browser = edge ? { exe: edge, profile: 'edge' } : { exe: findChrome(), profile: 'chrome' };
+  if (!browser.exe) {
+    // The default browser, without the tray behaviour. Not explorer.exe, which opens
+    // Documents instead on some Windows builds.
+    spawn('rundll32.exe', ['url.dll,FileProtocolHandler', url], { detached: true, stdio: 'ignore' }).unref();
     return;
   }
   spawn(
-    edge,
-    [`--app=${url}`, `--user-data-dir=${join(DATA_DIR, 'edge')}`, '--no-first-run', '--no-default-browser-check', '--window-size=360,480'],
+    browser.exe,
+    [
+      `--app=${url}`,
+      `--user-data-dir=${join(DATA_DIR, browser.profile)}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--window-size=360,480',
+    ],
     { detached: true, stdio: 'ignore' },
   ).unref();
   toTray({ type: 'watch', title: WINDOW_TITLE });

@@ -61,7 +61,8 @@ shortcut, an entry in Settings › Apps for uninstalling, and the `kahraba://` l
   `kahraba://open` opens its window. The browser asks for permission first.
 
 The window is Microsoft Edge in app mode, showing a page the agent serves, so it needs no
-browser engine of its own.
+browser engine of its own. Where Edge was removed (Windows LTSC or IoT), it is Chrome in app
+mode; with neither, the default browser opens the page.
 
 **A page in a window of its own** (0.5 and later): a paired page can ask the agent to open its
 own site in Chrome (or Edge, without Chrome) in app mode, in a browser profile the agent keeps

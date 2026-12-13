@@ -85,6 +85,7 @@ export function uninstall(): void {
   reg(['delete', PROTOCOL_KEY, '/f']);
   rmSync(SHORTCUT, { force: true });
   rmSync(join(DATA_DIR, 'edge'), { recursive: true, force: true });
+  rmSync(join(DATA_DIR, 'chrome'), { recursive: true, force: true });
   // A running executable cannot delete itself: a cmd does it a moment later. Detached, or it
   // ends with this process (Bun.spawn's children do).
   spawn('cmd', ['/d', '/c', `ping -n 3 127.0.0.1 >nul & rmdir /s /q "${INSTALL_DIR}"`], {
