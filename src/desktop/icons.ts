@@ -23,14 +23,16 @@ function logoPixels(): Uint8Array {
   return logo;
 }
 
+/** The K scaled to `size`. */
+const scaledLogo = (size: number) => scaleSquare(logoPixels(), LOGO_SIZE, size);
+
 /**
- * The K scaled to `size`: each pixel averages the logo pixels it covers, weighted by their
- * alpha, so the edges stay smooth at 16 px as at 256.
+ * Square RGBA pixels, `side` wide, scaled to `size`: each pixel averages the source pixels it
+ * covers, weighted by their alpha, so the edges stay smooth at 16 px as at 256.
  */
-function scaledLogo(size: number): Uint8Array {
-  const source = logoPixels();
+export function scaleSquare(source: Uint8Array, side: number, size: number): Uint8Array {
   const out = new Uint8Array(size * size * 4);
-  const scale = LOGO_SIZE / size;
+  const scale = side / size;
   for (let y = 0; y < size; y++) {
     const y0 = Math.floor(y * scale);
     const y1 = Math.max(y0 + 1, Math.floor((y + 1) * scale));
@@ -43,7 +45,7 @@ function scaledLogo(size: number): Uint8Array {
       let a = 0;
       for (let sy = y0; sy < y1; sy++) {
         for (let sx = x0; sx < x1; sx++) {
-          const at = (Math.min(sy, LOGO_SIZE - 1) * LOGO_SIZE + Math.min(sx, LOGO_SIZE - 1)) * 4;
+          const at = (Math.min(sy, side - 1) * side + Math.min(sx, side - 1)) * 4;
           const alpha = source[at + 3]!;
           r += source[at]! * alpha;
           g += source[at + 1]! * alpha;
@@ -149,9 +151,74 @@ export function encodePng(rgba: Uint8Array, width: number, height: number): Uint
   return out;
 }
 
+/**
+ * A PNG's pixels as RGBA: 8-bit RGB or RGBA, not interlaced, as icons are saved. Undefined
+ * for anything else (palettes, 16-bit, interlacing), which the caller then leaves as it is.
+ */
+export function decodePng(png: Uint8Array): { width: number; height: number; rgba: Uint8Array } | undefined {
+  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (png.length < 33 || signature.some((byte, i) => png[i] !== byte)) return undefined;
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  const width = view.getUint32(16);
+  const height = view.getUint32(20);
+  const [depth, color, , , interlace] = png.subarray(24, 29);
+  const channels = color === 6 ? 4 : color === 2 ? 3 : 0;
+  if (depth !== 8 || !channels || interlace !== 0 || !width || !height || width * height > 4096 * 4096) return undefined;
+  const data: Uint8Array[] = [];
+  for (let at = 8; at + 12 <= png.length; ) {
+    const length = view.getUint32(at);
+    const type = String.fromCharCode(...png.subarray(at + 4, at + 8));
+    if (type === 'IDAT') data.push(png.subarray(at + 8, at + 8 + length));
+    if (type === 'IEND') break;
+    at += 12 + length;
+  }
+  let raw: Uint8Array;
+  try {
+    raw = new Uint8Array(inflateSync(Buffer.concat(data)));
+  } catch {
+    return undefined;
+  }
+  const stride = width * channels;
+  if (raw.length < height * (stride + 1)) return undefined;
+  const pixels = new Uint8Array(height * stride);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    const row = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    for (let x = 0; x < stride; x++) {
+      const at = y * stride + x;
+      const left = x >= channels ? pixels[at - channels]! : 0;
+      const up = y ? pixels[at - stride]! : 0;
+      const corner = y && x >= channels ? pixels[at - stride - channels]! : 0;
+      let predict = 0;
+      if (filter === 1) predict = left;
+      else if (filter === 2) predict = up;
+      else if (filter === 3) predict = (left + up) >> 1;
+      else if (filter === 4) {
+        const p = left + up - corner;
+        const [pa, pb, pc] = [Math.abs(p - left), Math.abs(p - up), Math.abs(p - corner)];
+        predict = pa <= pb && pa <= pc ? left : pb <= pc ? up : corner;
+      } else if (filter !== 0) return undefined;
+      pixels[at] = (row[x]! + predict) & 0xff;
+    }
+  }
+  if (channels === 4) return { width, height, rgba: pixels };
+  const rgba = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    rgba.set(pixels.subarray(i * 3, i * 3 + 3), i * 4);
+    rgba[i * 4 + 3] = 255;
+  }
+  return { width, height, rgba };
+}
+
 /** An .ico holding PNG images of the given sizes. */
 export function encodeIco(sizes: number[], status?: TrayStatus): Uint8Array {
-  const images = sizes.map((size) => encodePng(drawIcon(size, status), size, size));
+  return icoOf(sizes.map((size) => ({ size, png: encodePng(drawIcon(size, status), size, size) })));
+}
+
+/** An .ico of square PNG images, each with its side. */
+export function icoOf(entries: { size: number; png: Uint8Array }[]): Uint8Array {
+  const sizes = entries.map((entry) => entry.size);
+  const images = entries.map((entry) => entry.png);
   const head = 6 + 16 * sizes.length;
   const out = new Uint8Array(head + images.reduce((n, i) => n + i.length, 0));
   const view = new DataView(out.buffer);

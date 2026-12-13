@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AppWindowRequest } from '../agent.js';
+import { decodePng, encodePng, icoOf, scaleSquare } from './icons.js';
 import { DATA_DIR, findEdge } from './install.js';
 
 const LOCAL = process.env.LOCALAPPDATA ?? join(process.env.USERPROFILE ?? '.', 'AppData', 'Local');
@@ -55,10 +56,32 @@ export function appWindowArgs(browser: Browser['name'], url: string): string[] {
 /** One argument on a shortcut's command line; none of these hold a double quote. */
 const quoted = (arg: string) => (/[\s]/.test(arg) ? arg.replace(/^(--[^=]+=)(.*)$/, '$1"$2"') : arg);
 
-/** A PNG inside an ICO, which Windows reads since Vista: what a shortcut's icon must be. */
+/** The sides Windows draws icons at, from a list's 16 to a large desktop's 256. */
+const ICON_SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
+
+/**
+ * The site's PNG as an ICO, what a shortcut's icon must be: the PNG scaled down smoothly to
+ * each side Windows draws, since Windows shrinks a lone large image to 48 px with jagged
+ * edges. A square PNG it cannot decode goes in as it is, which Windows reads since Vista.
+ */
 export function pngToIco(png: Uint8Array): Uint8Array | undefined {
   const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
   if (png.length < 24 || signature.some((byte, i) => png[i] !== byte)) return undefined;
+  const image = decodePng(png);
+  if (image && image.width === image.height) {
+    const side = image.width;
+    const sizes = ICON_SIZES.filter((size) => size < Math.min(side, 256));
+    const entries = sizes.map((size) => ({ size, png: encodePng(scaleSquare(image.rgba, side, size), size, size) }));
+    // The PNG itself, unless it is past 256, the largest an ICO holds: then 256 scaled.
+    if (side <= 256) entries.push({ size: side, png });
+    else entries.push({ size: 256, png: encodePng(scaleSquare(image.rgba, side, 256), 256, 256) });
+    return icoOf(entries);
+  }
+  return wholePng(png);
+}
+
+/** The PNG as the ICO's one image. */
+function wholePng(png: Uint8Array): Uint8Array {
   const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
   const side = (n: number) => (n >= 256 ? 0 : n);
   const ico = new Uint8Array(22 + png.length);
