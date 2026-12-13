@@ -508,13 +508,16 @@ export class KahrabaAgent {
       case 'ready': {
         const { t: _t, ...info } = message;
         this.info = info;
+        // The subscriptions from before the agent went away, taken now: whatever onStatus
+        // subscribes to sends its own subscribe.
+        const resubscribe = [...this.mqttFilters];
         this.setStatus('ready');
         this.pairing?.resolve();
         this.pairing = undefined;
         for (const waiter of this.connecting) waiter.resolve('ready');
         this.connecting = [];
         for (const link of this.links.values()) link.reconnected();
-        if (this.supports('mqtt-broker')) for (const filter of this.mqttFilters) this.send({ t: 'mqtt-subscribe', id: this.nextId++, filter });
+        if (this.supports('mqtt-broker')) for (const filter of resubscribe) this.send({ t: 'mqtt-subscribe', id: this.nextId++, filter });
         this.settleWaiting(true);
         return;
       }

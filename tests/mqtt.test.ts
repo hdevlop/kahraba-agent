@@ -397,6 +397,23 @@ describe('the broker in the agent', () => {
     await until(() => got.includes('still here'));
   });
 
+  it('subscribes once to what the page subscribes to as the agent becomes ready', async () => {
+    const { agent, client } = startAgent();
+    const got: string[] = [];
+    client.onMqttMessage = (message) => got.push(message.payload);
+    client.onStatus = (status) => {
+      if (status === 'ready') void client.mqttSubscribe('t');
+    };
+    const other = new KahrabaAgent({ url: `ws://127.0.0.1:${agent.port}`, WebSocket: pageSocket(ORIGIN) });
+    cleanup.push(() => other.close());
+    await other.connect();
+    await other.mqttPublish('t', 'kept', { retain: true });
+    await client.connect();
+    await until(() => got.length > 0);
+    await Bun.sleep(50);
+    expect(got).toEqual(['kept']);
+  });
+
   it('has no broker when turned off', async () => {
     const { client } = startAgent(false);
     await client.connect();
