@@ -6,7 +6,8 @@ does it for the page, once you allow that page.
 
 Today it connects simulated ESP32 boards
 ([@hdevlop/esp32-wasm](https://www.npmjs.com/package/@hdevlop/esp32-wasm)) to the real network,
-and simulated serial parts (a USB serial adapter, an HC-05) to real COM ports. Each new kind of bridge is added to this same agent, so you install one program and allow each
+and simulated serial parts (a USB serial adapter, an HC-05) to real COM ports, and it runs an
+MQTT broker the sketches can use. Each new kind of bridge is added to this same agent, so you install one program and allow each
 page once.
 
 **Formerly espagent.** Installing Kahraba Agent removes espagent and keeps the pages it allowed
@@ -22,6 +23,27 @@ With the agent running, a sketch in the browser can:
   because the agent forwards raw TCP.
 - **reach real servers**: `WiFiClient`, `HTTPClient`, MQTT, raw TCP and UDP go out through your
   computer, with no CORS limits, to the internet or to devices on your LAN
+
+## A built-in MQTT broker
+
+The agent runs an MQTT broker (from 0.6), so a sketch can use MQTT with nothing else installed.
+In the sketch, use the name `broker.kahraba` and port 1883:
+
+```cpp
+mqtt.setServer("broker.kahraba", 1883);   // PubSubClient
+```
+
+The agent hands that connection straight to its own broker. It opens no port on this computer
+and none on your network, and the name means nothing to any other program. Every page and board
+connected to the agent shares the one broker, so two simulated ESP32 boards can talk to each
+other, and the page can publish and subscribe too (see `agent.mqttPublish` below). The agent's
+window lists the clients connected.
+
+It speaks MQTT 3.1.1 (and 3.1), with QoS 0 and 1, retained messages, `+` and `#` filters,
+keep-alive and last will. QoS 2 is accepted and delivered as QoS 1. It keeps no sessions: a
+client that asks to keep one gets a new one and subscribes again, as PubSubClient does. It
+takes up to 50 clients, messages up to 256 KB, and keeps up to 1000 retained messages (8 MB),
+in memory only: they are gone when the agent restarts.
 
 ## Serial parts on real COM ports
 
@@ -109,6 +131,7 @@ It listens on `ws://127.0.0.1:47321`, only on this computer.
 | `--port <n>` | Use another WebSocket port. |
 | `--allow-loopback` | Let sketches reach `127.0.0.1` (see Security). |
 | `--no-serial` | Keep pages off this computer's COM ports. |
+| `--no-mqtt` | Run without the MQTT broker. |
 | `--verbose` | Log every connection. |
 
 ## Pairing
@@ -176,6 +199,12 @@ Keep the board running (`runUntil`) as usual. Connections are served between run
   extensions. `shortcut` names a desktop shortcut to the same window, and `icon` is a PNG's
   path on the same origin for its icon. It resolves `{ shortcut }`: whether the shortcut was
   made. A page opens at most one window every 3 seconds.
+- **`agent.mqttSubscribe(filter)`**, **`agent.mqttUnsubscribe(filter)`** and
+  **`agent.mqttPublish(topic, text, { retain })`** (when `agent.supports('mqtt-broker')`, from
+  0.6) put the page on the agent's broker. `agent.onMqttMessage` gets `{ topic, payload,
+  retain }` for what its filters take, retained messages first. Payloads travel as text
+  (UTF-8). `agent.mqttClients` lists the client ids connected, and `agent.onMqttClients`
+  tells when they change. Subscriptions are made again when the agent comes back.
 - **`toWifiNetworks(scan, passwords)`** turns scan results into the board's `networks`. The board
   checks passwords against what the page gives it, so ask the person for the password of the
   network the sketch joins.
@@ -195,6 +224,9 @@ Keep the board running (`runUntil`) as usual. Connections are served between run
   `--allow-loopback`, so a page cannot use the agent to reach services that only listen
   locally. This matches a real ESP32, where `localhost` is the board itself: a broker on this
   computer is reached at its LAN address, which works.
+- The MQTT broker is reached only through the agent, by paired pages and the sketches they
+  run: it listens on no port. It does not check user names or passwords, because nothing
+  outside the agent can reach it.
 
 ## Code signing policy
 

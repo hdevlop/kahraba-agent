@@ -23,6 +23,7 @@ Options:
   --port <n>          WebSocket port on 127.0.0.1 (default ${DEFAULT_PORT})
   --allow-loopback    let sketches reach this computer's 127.0.0.1
   --no-serial         keep pages off this computer's COM ports
+  --no-mqtt           run without the MQTT broker (broker.kahraba:1883)
   --verbose           log every connection
   --version, --help
 
@@ -83,7 +84,7 @@ if (command === 'scan') {
   const portIndex = args.indexOf('--port');
   const port = portIndex >= 0 ? Number(args[portIndex + 1]) : DEFAULT_PORT;
   if (!Number.isInteger(port) || port < 0 || port > 65535) fail('--port needs a number from 0 to 65535.');
-  const known = new Set(['--port', '--allow-loopback', '--no-serial', '--verbose']);
+  const known = new Set(['--port', '--allow-loopback', '--no-serial', '--no-mqtt', '--verbose']);
   for (const flag of flags) if (!known.has(flag)) fail(`unknown option ${flag} (see --help)`);
 
   const agent = new Agent({
@@ -92,6 +93,7 @@ if (command === 'scan') {
     version,
     allowLoopback: flags.has('--allow-loopback'),
     allowSerial: !flags.has('--no-serial'),
+    mqtt: !flags.has('--no-mqtt'),
     verbose: flags.has('--verbose'),
   });
   try {

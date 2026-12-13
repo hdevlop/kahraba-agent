@@ -11,6 +11,8 @@ export interface UiState {
   readonly port: number;
   readonly sessions: readonly SessionView[];
   readonly activity: readonly ActivityEntry[];
+  /** Client ids on the MQTT broker (boards, programs). */
+  readonly mqttClients: readonly string[];
   /** Pages allowed without pairing. */
   readonly approved: readonly string[];
   readonly settings: Settings;

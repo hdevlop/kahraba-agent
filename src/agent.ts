@@ -7,7 +7,10 @@ import type { Server, ServerWebSocket } from 'bun';
 import { APP_NAME, COMMAND } from './brand.js';
 import { ConfigStore, normalizeOrigin } from './config.js';
 import { isLoopback } from './guard.js';
+import { MqttBroker, type MqttConnection, type MqttPageClient } from './mqtt.js';
 import {
+  BROKER_HOST,
+  BROKER_PORT,
   CLOSE_DENIED,
   decodeFrame,
   DEFAULT_PORT,
@@ -70,6 +73,8 @@ export interface AgentOptions {
    * Without it pages cannot ask (the command line has none).
    */
   readonly openApp?: (request: AppWindowRequest) => Promise<{ shortcut: boolean }>;
+  /** Run the MQTT broker sketches reach at broker.kahraba:1883 (default true). */
+  readonly mqtt?: boolean;
 }
 
 export interface AppWindowRequest {
@@ -197,6 +202,7 @@ export class Agent {
   allowLan: boolean;
   allowSerial: boolean;
   readonly serial: SerialBackend | undefined;
+  readonly broker: MqttBroker | undefined;
   /** Something the window shows changed. */
   onChange: (() => void) | undefined;
   private server: Server<SocketData> | undefined;
@@ -211,6 +217,15 @@ export class Agent {
     this.allowLan = options.allowLan ?? true;
     this.allowSerial = options.allowSerial ?? true;
     this.serial = options.serial === null ? undefined : (options.serial ?? systemSerial());
+    if (options.mqtt !== false) {
+      const broker = new MqttBroker({ log: (line) => this.record(line, { detail: true }) });
+      broker.onChange = () => {
+        const clients = broker.clientIds();
+        for (const session of this.sessions) session.mqttClients(clients);
+        this.changed();
+      };
+      this.broker = broker;
+    }
   }
 
   /** What pages may use now, beyond the network. */
@@ -219,6 +234,7 @@ export class Agent {
       ...(this.serial && this.allowSerial ? (['serial', 'serial-signals'] as const) : []),
       'serial-tcp',
       ...(this.options.openApp ? (['app-window'] as const) : []),
+      ...(this.broker ? (['mqtt-broker'] as const) : []),
     ];
   }
 
@@ -304,6 +320,7 @@ export class Agent {
   async stop(): Promise<void> {
     for (const session of this.sessions) session.dispose();
     this.sessions.clear();
+    this.broker?.close();
     await this.server?.stop(true);
     this.server = undefined;
   }
@@ -314,8 +331,12 @@ export class Agent {
     return this.scanning;
   }
 
-  snapshot(): { sessions: SessionView[]; activity: ActivityEntry[] } {
-    return { sessions: [...this.sessions].map((s) => s.view()), activity: [...this.activity] };
+  snapshot(): { sessions: SessionView[]; activity: ActivityEntry[]; mqttClients: string[] } {
+    return {
+      sessions: [...this.sessions].map((s) => s.view()),
+      activity: [...this.activity],
+      mqttClients: this.broker?.clientIds() ?? [],
+    };
   }
 
   private session(id: number): Session | undefined {
@@ -353,6 +374,8 @@ export class Agent {
 
 interface Conn {
   socket: Socket | undefined;
+  /** A connection to the agent's own MQTT broker, in place of a socket. */
+  mqtt?: MqttConnection;
   /** The page closed it (or refused it): send it nothing more. */
   done: boolean;
   /** Accepted connections: the first bytes, to answer an HTTP request after a refusal. */
@@ -393,6 +416,7 @@ interface ServedLink {
 type SerialLink = { kind: 'com'; path: string; name?: string; handle?: SerialHandle } | ServedLink;
 
 const HTTP_METHOD = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /;
+const text = new TextDecoder();
 
 /** One page's connection to the agent and everything it opened. */
 class Session {
@@ -408,6 +432,7 @@ class Session {
   private paused = false;
   private disposed = false;
   private appWindowAt = -Infinity;
+  private mqtt: MqttPageClient | undefined;
 
   constructor(
     private readonly agent: Agent,
@@ -519,6 +544,10 @@ class Session {
         return this.serialClose(parsed.link);
       case 'app-window':
         return void this.appWindow(parsed.id, parsed.path, parsed.shortcut, parsed.icon);
+      case 'mqtt-subscribe':
+      case 'mqtt-unsubscribe':
+      case 'mqtt-publish':
+        return this.mqttRequest(parsed);
       default:
         this.send({ t: 'error', message: `Unknown message "${(parsed as { t: string }).t}".` });
     }
@@ -700,6 +729,7 @@ class Session {
     if (conn % 2 !== 1 || this.conns.has(conn)) return this.send({ t: 'closed', conn, error: 'bad connection id' });
     if (this.conns.size >= MAX_CONNECTIONS) return this.send({ t: 'closed', conn, error: 'too many connections' });
     if (!Number.isInteger(port) || port < 1 || port > 65535) return this.send({ t: 'closed', conn, error: `bad port ${port}` });
+    if (this.agent.broker && typeof host === 'string' && host.toLowerCase() === BROKER_HOST) return this.dialBroker(conn, port, tls);
     const record: Conn = { socket: undefined, done: false };
     this.conns.set(conn, record);
     let address: string;
@@ -736,9 +766,34 @@ class Session {
     });
   }
 
+  /** broker.kahraba: the connection goes to the agent's broker, with no socket in between. */
+  private dialBroker(conn: number, port: number, tls: boolean): void {
+    if (port !== BROKER_PORT || tls) {
+      return this.send({ t: 'closed', conn, error: `${BROKER_HOST} takes MQTT on port ${BROKER_PORT}, without TLS.` });
+    }
+    const record: Conn = { socket: undefined, done: false };
+    record.mqtt = this.agent.broker!.connect({
+      send: (bytes) => {
+        if (!record.done) this.sendBytes(encodeTcp(conn, bytes));
+      },
+      close: () => {
+        if (this.conns.get(conn) === record) this.conns.delete(conn);
+        if (!record.done) this.send({ t: 'closed', conn });
+        record.done = true;
+        this.agent.changed();
+      },
+    });
+    this.conns.set(conn, record);
+    this.detail(`connecting to the MQTT broker`);
+    this.send({ t: 'dialed', conn });
+    this.agent.changed();
+  }
+
   private write(conn: number, bytes: Uint8Array): void {
     const record = this.conns.get(conn);
-    if (record?.socket && !record.done) record.socket.write(bytes);
+    if (!record || record.done) return;
+    if (record.mqtt) record.mqtt.receive(bytes);
+    else record.socket?.write(bytes);
   }
 
   /** The sketch closed it: finish sending, then let go. */
@@ -748,6 +803,7 @@ class Session {
     record.done = true;
     this.conns.delete(conn);
     this.agent.changed();
+    record.mqtt?.closed();
     const socket = record.socket;
     if (!socket) return;
     socket.end();
@@ -938,12 +994,38 @@ class Session {
     }
   }
 
+  // ---- MQTT: the page on the agent's broker
+
+  private mqttRequest(message: Extract<ClientMessage, { t: 'mqtt-subscribe' | 'mqtt-unsubscribe' | 'mqtt-publish' }>): void {
+    const broker = this.agent.broker;
+    if (!broker) return this.send({ t: 'error', id: message.id, message: `This ${APP_NAME} has no MQTT broker.` });
+    if (!this.mqtt) {
+      this.mqtt = broker.page((topic, payload, retain) => this.send({ t: 'mqtt-message', topic, payload: text.decode(payload), retain }));
+      this.send({ t: 'mqtt-clients', clients: broker.clientIds() });
+    }
+    let error: string | undefined;
+    if (message.t === 'mqtt-subscribe') error = this.mqtt.subscribe(message.filter);
+    else if (message.t === 'mqtt-unsubscribe') this.mqtt.unsubscribe(message.filter);
+    else error = this.mqtt.publish(message.topic, message.payload, message.retain);
+    this.send(error ? { t: 'error', id: message.id, message: error } : { t: 'mqtt-ok', id: message.id });
+  }
+
+  /** Who is on the broker now, for a page that uses it. */
+  mqttClients(clients: string[]): void {
+    if (this.mqtt && this.ready) this.send({ t: 'mqtt-clients', clients });
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     if (this.ready) this.agent.record(`${short(this.origin)} disconnected.`);
+    this.mqtt?.close();
+    this.mqtt = undefined;
     for (const listener of this.listeners.values()) listener.server.close();
-    for (const conn of this.conns.values()) conn.socket?.destroy();
+    for (const conn of this.conns.values()) {
+      conn.socket?.destroy();
+      conn.mqtt?.closed();
+    }
     for (const socket of this.udp.values()) socket.close();
     for (const record of this.serial.values()) this.endSerial(record);
     this.listeners.clear();

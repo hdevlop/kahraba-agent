@@ -1,11 +1,12 @@
 /**
  * The agent's window: draws the state the agent sends over its control socket, sends back
  * what the person clicks. The main view keeps to what matters all the time (requests, what is
- * connected, the way into KahrabaLab, the ESP pages); the rest sits behind the settings button. Every string from
+ * connected, the way into KahrabaLab, the ESP pages, the MQTT broker); the rest sits behind the settings button. Every string from
  * a page or a network (origins, names, SSIDs) goes through esc(): this window can approve pages.
  */
 import qrcode from 'qrcode-generator';
 import { APP_NAME, LAB_NAME } from '../../brand.js';
+import { BROKER_HOST, BROKER_PORT } from '../../protocol.js';
 import type { SessionView, Settings, UiCommand, UiState } from '../ui-protocol.js';
 
 const token = new URLSearchParams(location.search).get('k') ?? '';
@@ -162,6 +163,23 @@ function serial(s: UiState): string {
     </section>`;
 }
 
+/** The broker, once something is on it: what sketches connect to, and who did. */
+function mqtt(s: UiState): string {
+  const clients = s.mqttClients ?? [];
+  if (!clients.length) return '';
+  return `
+    <section class="card">
+      <h2>MQTT broker</h2>
+      <div class="site">
+        <div class="site-head">
+          <code class="grow">${esc(BROKER_HOST)}:${BROKER_PORT}</code>
+          <span class="muted small">${plural(clients.length, 'client')}</span>
+        </div>
+        <p class="muted small">${clients.map(esc).join(', ')}</p>
+      </div>
+    </section>`;
+}
+
 function connected(s: UiState): string {
   const ready = s.sessions.filter((session) => session.state === 'ready');
   if (!ready.length) {
@@ -299,6 +317,7 @@ function render(): void {
         ['launch', launcher()],
         ['sites', sites(s)],
         ['serial', serial(s)],
+        ['mqtt', mqtt(s)],
       ];
   const keys = parts.map(([key]) => key).join();
   if (app.dataset.keys !== keys) {

@@ -8,6 +8,9 @@ export const DEFAULT_PORT = 47321;
 export const PROTOCOL_VERSION = 1;
 /** WebSocket close code: the person at the computer denied or revoked this page; do not retry. */
 export const CLOSE_DENIED = 4003;
+/** The agent's MQTT broker, as sketches name it (agents from 0.6). */
+export const BROKER_HOST = 'broker.kahraba';
+export const BROKER_PORT = 1883;
 
 /** A WiFi network the computer can see. */
 export interface ScannedNetwork {
@@ -35,8 +38,9 @@ export interface SerialPortInfo {
 /**
  * What an agent can do beyond the network (ReadyInfo.features). app-window: open the page's
  * site in a browser window of its own, without the person's extensions (0.5 and later).
+ * mqtt-broker: an MQTT broker sketches reach at BROKER_HOST:BROKER_PORT (0.6 and later).
  */
-export type AgentFeature = 'serial' | 'serial-tcp' | 'serial-signals' | 'app-window';
+export type AgentFeature = 'serial' | 'serial-tcp' | 'serial-signals' | 'app-window' | 'mqtt-broker';
 
 /**
  * Connection ids: the page numbers the connections it dials with odd ids, the agent numbers the
@@ -81,7 +85,14 @@ export type ClientMessage =
    * shortcut by that name on the desktop that opens the same window; `icon`, a PNG's path on
    * the same origin, is its icon.
    */
-  | { t: 'app-window'; id: number; path: string; shortcut?: string; icon?: string };
+  | { t: 'app-window'; id: number; path: string; shortcut?: string; icon?: string }
+  /**
+   * The page on the agent's MQTT broker: what it subscribes to (mqtt-message brings what the
+   * filters take) and what it publishes, as text. Its first one also brings mqtt-clients.
+   */
+  | { t: 'mqtt-subscribe'; id: number; filter: string }
+  | { t: 'mqtt-unsubscribe'; id: number; filter: string }
+  | { t: 'mqtt-publish'; id: number; topic: string; payload: string; retain?: boolean };
 
 export interface ReadyInfo {
   readonly v: number;
@@ -113,6 +124,12 @@ export type AgentMessage =
   | { t: 'serial-closed'; link: number; error?: string }
   /** The window is opening; `shortcut` whether the desktop shortcut was made. */
   | { t: 'app-window-opened'; id: number; shortcut: boolean }
+  /** An mqtt-subscribe, mqtt-unsubscribe or mqtt-publish was done. */
+  | { t: 'mqtt-ok'; id: number }
+  /** A message the page's subscriptions take; the payload as text (UTF-8). */
+  | { t: 'mqtt-message'; topic: string; payload: string; retain: boolean }
+  /** The client ids connected to the broker (boards, programs), whenever they change. */
+  | { t: 'mqtt-clients'; clients: string[] }
   /** A request failed (id set), or the agent could not make sense of a message. */
   | { t: 'error'; id?: number; message: string };
 

@@ -22,10 +22,18 @@
  * A window without the person's extensions (agents from 0.5, on Windows):
  *
  *   if (agent.supports('app-window')) await agent.openAppWindow('/editor', { shortcut: 'My app' });
+ *
+ * MQTT (agents from 0.6): sketches connect to broker.kahraba:1883, and the page joins too.
+ *
+ *   agent.onMqttMessage = ({ topic, payload }) => show(topic, payload);
+ *   await agent.mqttSubscribe('kahrabalab/#');
+ *   await agent.mqttPublish('kahrabalab/esp32-led/set', 'ON');
  */
 
 import { APP_NAME, COMMAND } from './brand.js';
 import {
+  BROKER_HOST,
+  BROKER_PORT,
   decodeFrame,
   CLOSE_DENIED,
   DEFAULT_PORT,
@@ -42,7 +50,7 @@ import {
   type UdpFrame,
 } from './protocol.js';
 
-export { DEFAULT_PORT, PROTOCOL_VERSION, percentToDbm } from './protocol.js';
+export { BROKER_HOST, BROKER_PORT, DEFAULT_PORT, PROTOCOL_VERSION, percentToDbm } from './protocol.js';
 export type { AgentFeature, ReadyInfo, ScannedNetwork, SerialPortInfo } from './protocol.js';
 
 // ---- The parts of @hdevlop/esp32-wasm used here, by shape (Esp32Socket, UdpPacket, Esp32Board).
@@ -131,6 +139,15 @@ interface ConnHandler {
   closed(error?: string): void;
 }
 
+/** A message on the agent's MQTT broker, as the page gets it. */
+export interface MqttMessage {
+  readonly topic: string;
+  /** The payload as text (UTF-8). */
+  readonly payload: string;
+  /** A retained message, sent because the page subscribed. */
+  readonly retain: boolean;
+}
+
 interface Pending {
   resolve(message: AgentMessage): void;
   reject(error: Error): void;
@@ -146,6 +163,12 @@ export class KahrabaAgent {
    */
   denied: string | undefined;
   onStatus: ((status: AgentStatus) => void) | undefined;
+  /** A message the page's MQTT subscriptions took (see mqttSubscribe). */
+  onMqttMessage: ((message: MqttMessage) => void) | undefined;
+  /** The client ids on the agent's broker changed (see mqttClients). */
+  onMqttClients: ((clients: readonly string[]) => void) | undefined;
+  /** Who is on the agent's broker (boards, programs), once the page has used it. */
+  mqttClients: readonly string[] = [];
   readonly url: string;
 
   private ws: WebSocket | undefined;
@@ -161,6 +184,8 @@ export class KahrabaAgent {
   private readonly links = new Map<number, BoardLink>();
   private readonly serial = new Map<number, SerialLink>();
   private nextSerial = 1;
+  /** Subscribed again whenever the agent comes back. */
+  private readonly mqttFilters = new Set<string>();
   private connecting: { resolve(status: 'ready' | 'pairing'): void; reject(error: Error): void }[] = [];
   private pairing: { resolve(): void; reject(error: Error): void } | undefined;
   /** What waits for the connection being opened: run once it is ready, or once it is not. */
@@ -264,6 +289,46 @@ export class KahrabaAgent {
       id,
     );
     return { shortcut: reply.t === 'app-window-opened' && reply.shortcut };
+  }
+
+  /**
+   * Subscribes to `filter` ("kahrabalab/#") on the agent's MQTT broker (agents from 0.6, see
+   * supports('mqtt-broker')); onMqttMessage gets what it takes, retained messages first. Kept
+   * across reconnects.
+   */
+  async mqttSubscribe(filter: string): Promise<void> {
+    this.mqttFilters.add(filter);
+    try {
+      await this.mqttRequest({ t: 'mqtt-subscribe', id: this.nextId++, filter });
+    } catch (error) {
+      this.mqttFilters.delete(filter);
+      throw error;
+    }
+  }
+
+  async mqttUnsubscribe(filter: string): Promise<void> {
+    this.mqttFilters.delete(filter);
+    if (this.supports('mqtt-broker')) await this.mqttRequest({ t: 'mqtt-unsubscribe', id: this.nextId++, filter });
+  }
+
+  /** Publishes text to `topic` on the agent's MQTT broker; `retain` keeps it for later subscribers. */
+  async mqttPublish(topic: string, payload: string, options: { retain?: boolean } = {}): Promise<void> {
+    await this.mqttRequest({ t: 'mqtt-publish', id: this.nextId++, topic, payload, ...(options.retain ? { retain: true } : {}) });
+  }
+
+  /** Where sketches reach the broker. */
+  get mqttBroker(): { host: string; port: number } {
+    return { host: BROKER_HOST, port: BROKER_PORT };
+  }
+
+  private async mqttRequest(message: ClientMessage & { id: number }): Promise<void> {
+    if (this.status === 'ready' && !this.supports('mqtt-broker')) throw new Error(`Update ${APP_NAME} to 0.6 or later.`);
+    await this.request(message, message.id);
+  }
+
+  private setMqttClients(clients: readonly string[]): void {
+    this.mqttClients = clients;
+    this.onMqttClients?.(clients);
   }
 
   private newSerialId(): number {
@@ -434,6 +499,7 @@ export class KahrabaAgent {
     const serial = [...this.serial.values()];
     this.serial.clear();
     for (const link of serial) link.ended(`${APP_NAME} disconnected`);
+    if (this.mqttClients.length) this.setMqttClients([]);
     this.settleWaiting(false);
   }
 
@@ -448,6 +514,7 @@ export class KahrabaAgent {
         for (const waiter of this.connecting) waiter.resolve('ready');
         this.connecting = [];
         for (const link of this.links.values()) link.reconnected();
+        if (this.supports('mqtt-broker')) for (const filter of this.mqttFilters) this.send({ t: 'mqtt-subscribe', id: this.nextId++, filter });
         this.settleWaiting(true);
         return;
       }
@@ -466,6 +533,7 @@ export class KahrabaAgent {
       case 'serial-ports':
       case 'listening':
       case 'app-window-opened':
+      case 'mqtt-ok':
         this.requests.get(message.id)?.resolve(message);
         this.requests.delete(message.id);
         return;
@@ -504,6 +572,12 @@ export class KahrabaAgent {
         link?.ended(message.error);
         return;
       }
+      case 'mqtt-message':
+        this.onMqttMessage?.({ topic: message.topic, payload: message.payload, retain: message.retain });
+        return;
+      case 'mqtt-clients':
+        this.setMqttClients(message.clients);
+        return;
     }
   }
 
