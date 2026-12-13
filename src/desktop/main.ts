@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import type { ServerWebSocket } from 'bun';
 import { version } from '../../package.json';
 import { Agent, type ExtensionData } from '../agent.js';
-import { APP_NAME, COMMAND, LAB_NAME, LAB_PATH, LAB_URL, LINK_SCHEME } from '../brand.js';
+import { APP_NAME, COMMAND, LAB_ICON, LAB_NAME, LAB_PATH, LAB_URL, LINK_SCHEME } from '../brand.js';
 import { adoptLegacyConfig, CONFIG_PATH, ConfigStore, type Settings } from '../config.js';
 import { DEFAULT_PORT, type ScannedNetwork } from '../protocol.js';
 import { findChrome, openAppWindow } from './app-window.js';
@@ -404,9 +404,11 @@ agent.onChange = () => {
  * the agent's own window goes to the tray, out of the way.
  */
 function openLab(): void {
-  openAppWindow({ url: new URL(LAB_PATH, LAB_URL).href, origin: LAB_URL }).then(
-    () => {
-      agent.record(`Opened ${LAB_NAME}.`);
+  // With its desktop shortcut, made again each time, so a deleted one comes back.
+  const lab = { url: new URL(LAB_PATH, LAB_URL).href, origin: LAB_URL, shortcut: LAB_NAME, icon: new URL(LAB_ICON, LAB_URL).href };
+  openAppWindow(lab).then(
+    ({ shortcut }) => {
+      agent.record(shortcut ? `Opened ${LAB_NAME}; its shortcut is on your desktop.` : `Opened ${LAB_NAME}.`);
       toTray({ type: 'close-window' });
     },
     (error: Error) => agent.record(`${LAB_NAME} could not open: ${error.message}`, { level: 'warning' }),

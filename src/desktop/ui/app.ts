@@ -133,7 +133,7 @@ function launcher(): string {
   return `
     <section class="launch">
       <button class="primary launch-button" data-action="open-lab">${ICON.launch}<span>Open ${LAB_NAME}</span></button>
-      <p class="hint">A fast window, without browser extensions.</p>
+      <p class="hint">A fast window, without browser extensions, and a desktop shortcut to it.</p>
     </section>`;
 }
 
