@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import type { ServerWebSocket } from 'bun';
 import { version } from '../../package.json';
 import { Agent, type ExtensionData } from '../agent.js';
-import { APP_NAME, COMMAND, LINK_SCHEME } from '../brand.js';
+import { APP_NAME, COMMAND, LAB_NAME, LAB_PATH, LAB_URL, LINK_SCHEME } from '../brand.js';
 import { adoptLegacyConfig, CONFIG_PATH, ConfigStore, type Settings } from '../config.js';
 import { DEFAULT_PORT, type ScannedNetwork } from '../protocol.js';
 import { findChrome, openAppWindow } from './app-window.js';
@@ -35,6 +35,7 @@ import {
   uninstall,
 } from './install.js';
 import type { FromTray, ToTray } from './tray-protocol.js';
+import { checkForUpdate, cleanUpdates, downloadUpdate, runUpdate, type Update } from './update.js';
 import ui from './ui/index.html';
 import type { UiCommand, UiState } from './ui-protocol.js';
 import { messageBox as showMessage } from './win32.js';
@@ -219,7 +220,60 @@ function uiState(): UiState {
     settings: { ...config.settings() },
     wifi,
     installed: isInstalledCopy(),
+    ...(update ? { update: update.view } : {}),
   };
+}
+
+// ---- Updates: looked for at start and daily, installed when the person clicks Update
+
+const UPDATE_FIRST_CHECK_MS = 10_000;
+const UPDATE_CHECK_EVERY_MS = 24 * 60 * 60_000;
+let update: { found: Update; view: NonNullable<UiState['update']> } | undefined;
+
+async function lookForUpdate(): Promise<void> {
+  let found: Update | undefined;
+  try {
+    found = await checkForUpdate(version);
+  } catch (error) {
+    writeLog(`update check: ${(error as Error).message}`);
+    return;
+  }
+  if (!found || found.version === update?.found.version || update?.view.state === 'downloading') return;
+  update = { found, view: { version: found.version, state: 'available' } };
+  agent.record(`${APP_NAME} ${found.version} is out.`);
+  toTray({ type: 'balloon', title: `${APP_NAME} ${found.version} is out`, text: 'Open it and click Update.' });
+  broadcast();
+}
+
+async function installUpdate(): Promise<void> {
+  if (!update || update.view.state === 'downloading') return;
+  const { found } = update;
+  update = { found, view: { version: found.version, state: 'downloading' } };
+  broadcast();
+  try {
+    const path = await downloadUpdate(found);
+    writeLog(`installing ${found.version}`);
+    // The new copy installs itself over this one, asking this one to quit first.
+    runUpdate(path);
+  } catch (error) {
+    update = { found, view: { version: found.version, state: 'failed', error: (error as Error).message } };
+    agent.record(`The update failed: ${(error as Error).message}`, { level: 'warning' });
+    broadcast();
+  }
+}
+
+// Only the installed copy updates itself: a portable or development run stays as it is.
+if (isInstalledCopy()) {
+  // What an earlier update downloaded, once it has finished installing.
+  setTimeout(() => {
+    try {
+      cleanUpdates();
+    } catch {
+      // Still in use: the next start takes it.
+    }
+  }, 30_000).unref();
+  setTimeout(() => void lookForUpdate(), UPDATE_FIRST_CHECK_MS).unref();
+  setInterval(() => void lookForUpdate(), UPDATE_CHECK_EVERY_MS).unref();
 }
 
 let broadcastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -292,6 +346,8 @@ tray.onmessage = (event: MessageEvent<FromTray>) => {
       return;
     case 'open':
       return openWindow();
+    case 'open-lab':
+      return openLab();
     case 'quit':
       return void quit();
     case 'need-launch':
@@ -342,6 +398,20 @@ agent.onChange = () => {
 
 // ---- What the window and other instances ask
 
+/**
+ * KahrabaLab in its fast window (no extensions), the same window its desktop shortcut opens;
+ * the agent's own window goes to the tray, out of the way.
+ */
+function openLab(): void {
+  openAppWindow({ url: new URL(LAB_PATH, LAB_URL).href, origin: LAB_URL }).then(
+    () => {
+      agent.record(`Opened ${LAB_NAME}.`);
+      toTray({ type: 'close-window' });
+    },
+    (error: Error) => agent.record(`${LAB_NAME} could not open: ${error.message}`, { level: 'warning' }),
+  );
+}
+
 function perform(requested: Action): void {
   if (requested === 'open') openWindow();
   else if (requested === 'quit') void quit();
@@ -358,6 +428,10 @@ function command(message: UiCommand): void {
       return broadcast();
     case 'rescan':
       return scan();
+    case 'open-lab':
+      return openLab();
+    case 'update':
+      return void installUpdate();
     case 'setting':
       return applySetting(message.key, message.value);
     case 'hide':

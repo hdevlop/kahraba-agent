@@ -106,25 +106,28 @@ code,
 .logo-chip {
   fill: #f6c445;
 }
+/* One line, whatever the window's width: the pill and the gear keep their room. */
 h1 {
   flex: 1;
+  min-width: 0;
   margin: 0;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
   color: var(--primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pill {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: 6px;
-  padding: 2px 9px;
+  gap: 5px;
+  padding: 2px 8px;
   border: 1px solid var(--border);
   border-radius: var(--frame);
   font-size: 11.5px;
   white-space: nowrap;
-}
-.pill[hidden] {
-  display: none;
 }
 .pill::before {
   content: '';
@@ -211,13 +214,39 @@ main {
 }
 
 /* ---- Main view */
-.empty {
-  margin: auto 0;
-  padding: 28px 8px;
+.update {
+  border-color: var(--go);
+}
+.update-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+.hint.error {
+  color: var(--stop);
+}
+.launch {
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  padding: 18px 4px 6px;
   text-align: center;
 }
-.empty p {
-  margin: 0 0 4px;
+.launch-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 14px;
+  font-size: 15px;
+}
+.launch-button svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+  stroke: none;
 }
 .connected {
   display: flex;
@@ -302,8 +331,9 @@ button:disabled {
   opacity: 0.45;
   cursor: default;
 }
-button[hidden] {
-  display: none;
+/* Above button.icon's display, which otherwise kept Back showing on the main view. */
+[hidden] {
+  display: none !important;
 }
 button.primary {
   background: var(--primary);

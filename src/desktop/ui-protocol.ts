@@ -17,6 +17,12 @@ export interface UiState {
   readonly wifi: { readonly networks: readonly ScannedNetwork[]; readonly scanning: boolean; readonly error?: string };
   /** Running from the installed copy (Start with Windows needs it). */
   readonly installed: boolean;
+  /** A newer release, once found: offered, downloading, or failed (then offered again). */
+  readonly update?: {
+    readonly version: string;
+    readonly state: 'available' | 'downloading' | 'failed';
+    readonly error?: string;
+  };
 }
 
 export type UiCommand =
@@ -24,6 +30,10 @@ export type UiCommand =
   | { cmd: 'deny'; session: number }
   | { cmd: 'revoke'; origin: string }
   | { cmd: 'rescan' }
+  /** Open KahrabaLab in its fast window. */
+  | { cmd: 'open-lab' }
+  /** Download the newer release and install it. */
+  | { cmd: 'update' }
   | { cmd: 'setting'; key: keyof Settings; value: boolean }
   /** Close the window to the tray. */
   | { cmd: 'hide' }

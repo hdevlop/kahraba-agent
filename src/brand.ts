@@ -9,5 +9,10 @@ export const APP_NAME = 'Kahraba Agent';
 export const COMMAND = 'kahraba-agent';
 /** The link a page opens to start it: kahraba://start, kahraba://open. */
 export const LINK_SCHEME = 'kahraba';
+/** The simulator the agent serves, which its window and tray menu open. */
+export const LAB_NAME = 'KahrabaLab';
+export const LAB_URL = 'https://kahrabalab.com';
+/** The editor in KahrabaLab's fast window, as its own desktop shortcut opens it. */
+export const LAB_PATH = '/editor?window=app';
 /** The former name, whose install and allowed pages the agent takes over. */
 export const LEGACY_NAME = 'espagent';

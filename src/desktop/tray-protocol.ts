@@ -15,6 +15,8 @@ export type ToTray =
 export type FromTray =
   | { type: 'ready' }
   | { type: 'open' }
+  /** Open KahrabaLab, from the menu. */
+  | { type: 'open-lab' }
   | { type: 'quit' }
   | { type: 'need-launch' }
   /** shown: found and placed; tray: minimized, so closed to the tray; closed: gone; lost: never appeared. */

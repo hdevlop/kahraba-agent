@@ -1,11 +1,11 @@
 /**
  * The agent's window: draws the state the agent sends over its control socket, sends back
- * what the person clicks. The main view keeps to what matters all the time (requests, the
- * ESP pages, what is connected); the rest sits behind the settings button. Every string from
+ * what the person clicks. The main view keeps to what matters all the time (requests, what is
+ * connected, the way into KahrabaLab, the ESP pages); the rest sits behind the settings button. Every string from
  * a page or a network (origins, names, SSIDs) goes through esc(): this window can approve pages.
  */
 import qrcode from 'qrcode-generator';
-import { APP_NAME } from '../../brand.js';
+import { APP_NAME, LAB_NAME } from '../../brand.js';
 import type { SessionView, Settings, UiCommand, UiState } from '../ui-protocol.js';
 
 const token = new URLSearchParams(location.search).get('k') ?? '';
@@ -27,6 +27,7 @@ const ICON = {
   copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>',
   open: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
   qr: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2"/></svg>',
+  launch: '<svg viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg>',
 };
 
 function esc(text: unknown): string {
@@ -98,11 +99,40 @@ function sites(s: UiState): string {
         </div>`);
     }
   }
-  if (!ready.length) return '';
+  // Only once a running sketch serves a page: an empty card says nothing useful.
+  if (!rows.length) return '';
   return `
     <section class="card">
       <h2>ESP web pages</h2>
-      ${rows.length ? rows.join('') : '<p class="hint">None yet: they show here when a sketch runs a web server.</p>'}
+      ${rows.join('')}
+    </section>`;
+}
+
+/** A newer release: Update downloads it, checks it and installs it, then the agent restarts. */
+function updateBanner(s: UiState): string {
+  const update = s.update;
+  if (!update) return '';
+  const downloading = update.state === 'downloading';
+  return `
+    <section class="card update">
+      <div class="update-row">
+        <span class="grow"><b>${esc(APP_NAME)} ${esc(update.version)}</b> is out</span>
+        <button class="primary small-button" data-action="update" ${downloading ? 'disabled' : ''}>${downloading ? 'Updating…' : 'Update'}</button>
+      </div>
+      ${
+        update.state === 'failed'
+          ? `<p class="hint error">${esc(update.error ?? 'The update failed.')}</p>`
+          : `<p class="hint">${downloading ? 'Downloading: it restarts by itself when done.' : 'Your settings and allowed pages stay.'}</p>`
+      }
+    </section>`;
+}
+
+/** The way into KahrabaLab: its fast window, the same one its desktop shortcut opens. */
+function launcher(): string {
+  return `
+    <section class="launch">
+      <button class="primary launch-button" data-action="open-lab">${ICON.launch}<span>Open ${LAB_NAME}</span></button>
+      <p class="hint">A fast window, without browser extensions.</p>
     </section>`;
 }
 
@@ -137,10 +167,10 @@ function connected(s: UiState): string {
   if (!ready.length) {
     if (s.sessions.some((session) => session.state === 'pairing')) return '';
     return `
-      <div class="empty">
-        <p><b>Waiting for your simulator</b></p>
-        <p class="hint">Open it in your browser: it connects here by itself.</p>
-      </div>`;
+      <p class="connected">
+        <span class="dot"></span>
+        <span class="grow muted">No simulator connected yet</span>
+      </p>`;
   }
   const origins = [...new Set(ready.map((session) => session.origin))];
   const connections = ready.reduce((n, session) => n + session.connections, 0);
@@ -263,8 +293,10 @@ function render(): void {
         ['about', about(s)],
       ]
     : [
+        ['update', updateBanner(s)],
         ['requests', requests(s)],
         ['connected', connected(s)],
+        ['launch', launcher()],
         ['sites', sites(s)],
         ['serial', serial(s)],
       ];
@@ -307,6 +339,11 @@ document.addEventListener('click', (event) => {
       return;
     case 'rescan':
       return send({ cmd: 'rescan' });
+    case 'open-lab':
+      send({ cmd: 'open-lab' });
+      return toast(`Opening ${LAB_NAME}…`);
+    case 'update':
+      return send({ cmd: 'update' });
     case 'copy':
       if (url) void navigator.clipboard.writeText(url).then(() => toast('Copied'));
       return;

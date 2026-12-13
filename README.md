@@ -48,11 +48,19 @@ shortcut, an entry in Settings › Apps for uninstalling, and the `kahraba://` l
 
 - **The tray icon** shows the status: grey when no page is connected, green when one is, and
   blinking coral when a page asks to connect. Click it to open the window. Right-click it for
-  Open and Quit.
-- **The window** shows what matters all the time: pairing requests (with Allow and Deny), the
-  ESP web pages with Copy, Open and a QR code for phones, and which page is connected. The
-  ⚙ button opens the rest: the settings, allowed pages (Revoke), WiFi nearby, the activity log
-  and Quit.
+  Open KahrabaLab, Open Kahraba Agent and Quit.
+- **The window** shows what matters all the time: pairing requests (with Allow and Deny),
+  which page is connected, **Open KahrabaLab**, and, while a sketch serves one, the ESP web
+  pages with Copy, Open and a QR code for phones. The ⚙ button opens the rest: the settings,
+  allowed pages (Revoke), WiFi nearby, the activity log and Quit.
+- **Open KahrabaLab** opens kahrabalab.com's editor in a window without browser extensions
+  (see below), the same window as the desktop shortcut KahrabaLab makes, and sends the
+  agent's window to the tray.
+- **Updates** (0.5.2 and later): the installed app looks for a newer release on GitHub when it
+  starts and once a day. When there is one, the window shows **Update** and the tray says so.
+  Update downloads the new `KahrabaAgent.exe`, checks it against the SHA-256 digest GitHub
+  publishes for the file, and installs it; the agent restarts on the new version with its
+  settings and allowed pages. Nothing is installed without that click.
 - **Minimizing or closing** the window sends it to the tray; the agent keeps running.
 - **A page asking to connect** opens the window by itself.
 - **Settings:** Start with Windows (off by default), whether phones can open ESP pages (on), and
@@ -211,7 +219,10 @@ Every team member uses multi-factor authentication on GitHub and SignPath.
 This program will not transfer any information to other networked systems unless
 specifically requested by the user or the person installing or operating it. It connects
 only to web pages the person paired with it, and reaches the network, COM ports or programs
-only when such a page's simulated circuit asks for it, as described above.
+only when such a page's simulated circuit asks for it, as described above. The one exception
+is the update check: the Windows app asks GitHub's API for this repository's latest release
+when it starts and once a day, sending nothing beyond that request, and downloads a release
+only when the person clicks Update.
 
 ## Platforms
 

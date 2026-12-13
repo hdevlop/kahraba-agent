@@ -4,7 +4,7 @@
  * not stall the agent's connections on the main thread.
  */
 import { FFIType, JSCallback } from 'bun:ffi';
-import { APP_NAME } from '../brand.js';
+import { APP_NAME, LAB_NAME } from '../brand.js';
 import { drawIcon, type TrayStatus } from './icons.js';
 import type { FromTray, ToTray } from './tray-protocol.js';
 import {
@@ -45,6 +45,7 @@ const BROWSER_CLASS = wide('Chrome_WidgetWin_1');
 const FIND_TIMEOUT_MS = 15_000;
 const MENU_OPEN = 1;
 const MENU_QUIT = 2;
+const MENU_LAB = 3;
 
 const post = (message: FromTray) => self.postMessage(message);
 const u = user32.symbols;
@@ -67,7 +68,9 @@ function showMenu(hwnd: number): void {
   const menu = u.CreatePopupMenu();
   u.AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(tip.split('\n')[0] ?? APP_NAME));
   u.AppendMenuW(menu, MF_SEPARATOR, 0, null);
+  u.AppendMenuW(menu, MF_STRING, MENU_LAB, wide(`Open ${LAB_NAME}`));
   u.AppendMenuW(menu, MF_STRING, MENU_OPEN, wide(`Open ${APP_NAME}`));
+  u.AppendMenuW(menu, MF_SEPARATOR, 0, null);
   u.AppendMenuW(menu, MF_STRING, MENU_QUIT, wide('Quit'));
   const point = new Int32Array(2);
   u.GetCursorPos(point);
@@ -76,6 +79,7 @@ function showMenu(hwnd: number): void {
   const chosen = u.TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point[0]!, point[1]!, 0, hwnd, 0);
   u.PostMessageW(hwnd, 0, 0, 0);
   u.DestroyMenu(menu);
+  if (chosen === MENU_LAB) post({ type: 'open-lab' });
   if (chosen === MENU_OPEN) post({ type: 'open' });
   if (chosen === MENU_QUIT) post({ type: 'quit' });
 }
