@@ -254,7 +254,7 @@ async function installUpdate(): Promise<void> {
     const path = await downloadUpdate(found);
     writeLog(`installing ${found.version}`);
     // The new copy installs itself over this one, asking this one to quit first.
-    runUpdate(path);
+    await runUpdate(path);
   } catch (error) {
     update = { found, view: { version: found.version, state: 'failed', error: (error as Error).message } };
     agent.record(`The update failed: ${(error as Error).message}`, { level: 'warning' });

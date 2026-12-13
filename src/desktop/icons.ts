@@ -1,71 +1,100 @@
 /**
- * Kahraba Agent's icon, drawn in code: a yellow chip on kahrabalab's chalkboard, with an optional
- * status dot for the tray. Pixels are RGBA, top row first.
+ * Kahraba Agent's icon: KahrabaLab's yellow K (assets/kahrabalab-k.png, kept as logo-pixels.ts
+ * by scripts/make-icon.ts), scaled to the size asked for, with an optional status dot for the
+ * tray. Pixels are RGBA, top row first.
  */
-import { deflateSync } from 'node:zlib';
+import { deflateSync, inflateSync } from 'node:zlib';
+import { LOGO_BASE64, LOGO_SIZE } from './logo-pixels.js';
 
 export type TrayStatus = 'idle' | 'ready' | 'pairing';
 
-const BOARD = [0x2a, 0x2f, 0x2b];
-const YELLOW = [0xf6, 0xc4, 0x45];
+/** A dark ring around the dot, so it stands apart from the K on any taskbar. */
+const RING = [0x2a, 0x2f, 0x2b];
 const DOT: Record<TrayStatus, number[]> = {
   idle: [0xae, 0xb2, 0xa9],
   ready: [0x8f, 0xdc, 0xb9],
   pairing: [0xff, 0x7b, 0x6b],
 };
 
-/** Signed distance to a rounded box centered at (cx, cy) with half sizes (hx, hy). */
-function box(x: number, y: number, cx: number, cy: number, hx: number, hy: number, r: number): number {
-  const qx = Math.abs(x - cx) - hx + r;
-  const qy = Math.abs(y - cy) - hy + r;
-  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+let logo: Uint8Array | undefined;
+/** The K's pixels, LOGO_SIZE square, unpacked once. */
+function logoPixels(): Uint8Array {
+  logo ??= new Uint8Array(inflateSync(Buffer.from(LOGO_BASE64, 'base64')));
+  return logo;
 }
 
-/** The color at a point of the unit square, or undefined where transparent. */
-function shade(x: number, y: number, status: TrayStatus | undefined): number[] | undefined {
-  if (status) {
-    const d = Math.hypot(x - 0.79, y - 0.79);
-    if (d < 0.17) return DOT[status];
-    if (d < 0.23) return BOARD;
-  }
-  if (box(x, y, 0.5, 0.5, 0.5, 0.5, 0.22) > 0) return undefined;
-  // The chip: a body, a dark die, three pins a side.
-  if (box(x, y, 0.5, 0.5, 0.075, 0.075, 0.02) < 0) return BOARD;
-  if (box(x, y, 0.5, 0.5, 0.2, 0.2, 0.05) < 0) return YELLOW;
-  for (const offset of [-0.13, 0, 0.13]) {
-    if (box(x, y, 0.5 + offset, 0.5, 0.035, 0.31, 0.02) < 0) return YELLOW;
-    if (box(x, y, 0.5, 0.5 + offset, 0.31, 0.035, 0.02) < 0) return YELLOW;
-  }
-  return BOARD;
-}
-
-/** RGBA pixels, 4x4 supersampled. */
-export function drawIcon(size: number, status?: TrayStatus): Uint8Array {
-  const pixels = new Uint8Array(size * size * 4);
-  const samples = 4;
-  for (let py = 0; py < size; py++) {
-    for (let px = 0; px < size; px++) {
+/**
+ * The K scaled to `size`: each pixel averages the logo pixels it covers, weighted by their
+ * alpha, so the edges stay smooth at 16 px as at 256.
+ */
+function scaledLogo(size: number): Uint8Array {
+  const source = logoPixels();
+  const out = new Uint8Array(size * size * 4);
+  const scale = LOGO_SIZE / size;
+  for (let y = 0; y < size; y++) {
+    const y0 = Math.floor(y * scale);
+    const y1 = Math.max(y0 + 1, Math.floor((y + 1) * scale));
+    for (let x = 0; x < size; x++) {
+      const x0 = Math.floor(x * scale);
+      const x1 = Math.max(x0 + 1, Math.floor((x + 1) * scale));
       let r = 0;
       let g = 0;
       let b = 0;
       let a = 0;
-      for (let sy = 0; sy < samples; sy++) {
-        for (let sx = 0; sx < samples; sx++) {
-          const color = shade((px + (sx + 0.5) / samples) / size, (py + (sy + 0.5) / samples) / size, status);
-          if (!color) continue;
-          r += color[0]!;
-          g += color[1]!;
-          b += color[2]!;
-          a++;
+      for (let sy = y0; sy < y1; sy++) {
+        for (let sx = x0; sx < x1; sx++) {
+          const at = (Math.min(sy, LOGO_SIZE - 1) * LOGO_SIZE + Math.min(sx, LOGO_SIZE - 1)) * 4;
+          const alpha = source[at + 3]!;
+          r += source[at]! * alpha;
+          g += source[at + 1]! * alpha;
+          b += source[at + 2]! * alpha;
+          a += alpha;
         }
       }
-      const at = (py * size + px) * 4;
+      const at = (y * size + x) * 4;
+      const count = (y1 - y0) * (x1 - x0);
       if (a) {
-        pixels[at] = Math.round(r / a);
-        pixels[at + 1] = Math.round(g / a);
-        pixels[at + 2] = Math.round(b / a);
-        pixels[at + 3] = Math.round((a / (samples * samples)) * 255);
+        out[at] = Math.round(r / a);
+        out[at + 1] = Math.round(g / a);
+        out[at + 2] = Math.round(b / a);
+        out[at + 3] = Math.round(a / count);
       }
+    }
+  }
+  return out;
+}
+
+/** The dot's colour over one pixel (4x4 samples): its share of dot and ring. */
+function dotCover(px: number, py: number, size: number, status: TrayStatus): { color: number[]; cover: number } | undefined {
+  let dot = 0;
+  let ring = 0;
+  for (let sy = 0; sy < 4; sy++) {
+    for (let sx = 0; sx < 4; sx++) {
+      const d = Math.hypot((px + (sx + 0.5) / 4) / size - 0.8, (py + (sy + 0.5) / 4) / size - 0.8);
+      if (d < 0.15) dot++;
+      else if (d < 0.2) ring++;
+    }
+  }
+  if (!dot && !ring) return undefined;
+  const color = DOT[status].map((c, i) => Math.round((c * dot + RING[i]! * ring) / (dot + ring)));
+  return { color, cover: (dot + ring) / 16 };
+}
+
+/** RGBA pixels: the K, and over it the status dot when given. */
+export function drawIcon(size: number, status?: TrayStatus): Uint8Array {
+  const pixels = scaledLogo(size);
+  if (!status) return pixels;
+  for (let py = 0; py < size; py++) {
+    for (let px = 0; px < size; px++) {
+      const dot = dotCover(px, py, size, status);
+      if (!dot) continue;
+      const at = (py * size + px) * 4;
+      const under = pixels[at + 3]! / 255;
+      const alpha = dot.cover + under * (1 - dot.cover);
+      for (let i = 0; i < 3; i++) {
+        pixels[at + i] = Math.round((dot.color[i]! * dot.cover + pixels[at + i]! * under * (1 - dot.cover)) / alpha);
+      }
+      pixels[at + 3] = Math.round(alpha * 255);
     }
   }
   return pixels;

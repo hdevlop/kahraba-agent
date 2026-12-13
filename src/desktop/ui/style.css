@@ -95,16 +95,11 @@ code,
   padding: 10px 12px;
   border-bottom: 1px dashed var(--border);
 }
+/* KahrabaLab's K, the same picture as the executable's and the tray's icon. */
 .logo {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   flex: none;
-}
-.logo-board {
-  fill: #2a2f2b;
-}
-.logo-chip {
-  fill: #f6c445;
 }
 /* One line, whatever the window's width: the pill and the gear keep their room. */
 h1 {

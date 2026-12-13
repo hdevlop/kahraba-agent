@@ -7,6 +7,7 @@
  */
 import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DATA_DIR } from './install.js';
 
@@ -72,15 +73,17 @@ export async function downloadUpdate(update: Update, dir = join(DATA_DIR, 'updat
   mkdirSync(dir, { recursive: true });
   const path = join(dir, `KahrabaAgent-${update.version}.exe`);
   const hasher = new Bun.CryptoHasher('sha256');
-  const file = Bun.file(path).writer();
+  // A file handle closed for sure before the file runs: Windows will not start an .exe that
+  // is still open for writing.
+  const file = await open(path, 'w');
   const reader = response.body.getReader();
   try {
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
       hasher.update(chunk.value);
-      file.write(chunk.value);
+      await file.write(chunk.value);
     }
   } finally {
-    await file.end();
+    await file.close();
   }
   if (hasher.digest('hex') !== update.sha256) {
     rmSync(dir, { recursive: true, force: true });
@@ -89,9 +92,20 @@ export async function downloadUpdate(update: Update, dir = join(DATA_DIR, 'updat
   return path;
 }
 
-/** Runs the downloaded copy, which installs itself and asks this one to quit. */
-export function runUpdate(path: string): void {
-  spawn(path, [], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+/**
+ * Runs the downloaded copy, which installs itself and asks this one to quit. A new .exe can
+ * stay busy for a few seconds while the antivirus scans it: tries again meanwhile.
+ */
+export async function runUpdate(path: string, tries = 20): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      spawn(path, [], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+      return;
+    } catch (error) {
+      if ((error as { code?: string }).code !== 'EBUSY' || attempt >= tries) throw error;
+      await Bun.sleep(500);
+    }
+  }
 }
 
 /** What is left of an update once it is installed (at the next start). */
