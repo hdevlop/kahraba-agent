@@ -21,6 +21,7 @@ import { Agent, type ExtensionData } from '../agent.js';
 import { APP_NAME, COMMAND, LINK_SCHEME } from '../brand.js';
 import { adoptLegacyConfig, CONFIG_PATH, ConfigStore, type Settings } from '../config.js';
 import { DEFAULT_PORT, type ScannedNetwork } from '../protocol.js';
+import { openAppWindow } from './app-window.js';
 import type { TrayStatus } from './icons.js';
 import {
   DATA_DIR,
@@ -151,6 +152,7 @@ const agent = new Agent({
   log: writeLog,
   // The window shows the code; nothing to print.
   onPairingCode: () => {},
+  openApp: openAppWindow,
   extension: {
     routes: { '/ui/': ui },
     fetch(request, upgrade) {

@@ -32,8 +32,11 @@ export interface SerialPortInfo {
   readonly partner?: string;
 }
 
-/** What an agent can do beyond the network (ReadyInfo.features). */
-export type AgentFeature = 'serial' | 'serial-tcp' | 'serial-signals';
+/**
+ * What an agent can do beyond the network (ReadyInfo.features). app-window: open the page's
+ * site in a browser window of its own, without the person's extensions (0.5 and later).
+ */
+export type AgentFeature = 'serial' | 'serial-tcp' | 'serial-signals' | 'app-window';
 
 /**
  * Connection ids: the page numbers the connections it dials with odd ids, the agent numbers the
@@ -71,7 +74,14 @@ export type ClientMessage =
    * Dropping and raising them resets an Arduino-style board into its bootloader.
    */
   | { t: 'serial-signals'; link: number; dtr?: boolean; rts?: boolean }
-  | { t: 'serial-close'; link: number };
+  | { t: 'serial-close'; link: number }
+  /**
+   * Opens `path` (from "/") on the page's own origin in an app window with a browser profile
+   * of its own: no extensions, so nothing else runs in the page. With `shortcut`, also puts a
+   * shortcut by that name on the desktop that opens the same window; `icon`, a PNG's path on
+   * the same origin, is its icon.
+   */
+  | { t: 'app-window'; id: number; path: string; shortcut?: string; icon?: string };
 
 export interface ReadyInfo {
   readonly v: number;
@@ -101,6 +111,8 @@ export type AgentMessage =
   | { t: 'serial-peers'; link: number; peers: number }
   /** It could not open, or it ended (the device was unplugged...). */
   | { t: 'serial-closed'; link: number; error?: string }
+  /** The window is opening; `shortcut` whether the desktop shortcut was made. */
+  | { t: 'app-window-opened'; id: number; shortcut: boolean }
   /** A request failed (id set), or the agent could not make sense of a message. */
   | { t: 'error'; id?: number; message: string };
 

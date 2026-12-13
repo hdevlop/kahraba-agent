@@ -64,6 +64,48 @@ export interface AgentOptions {
   /** A page asks to pair: show the code to the person at the computer. Logged by default. */
   readonly onPairingCode?: (origin: string, code: string) => void;
   readonly extension?: AgentExtension;
+  /**
+   * Opens a paired page's URL in a browser window of its own (no extensions), and with
+   * `shortcut` a desktop shortcut by that name to it; resolves whether the shortcut was made.
+   * Without it pages cannot ask (the command line has none).
+   */
+  readonly openApp?: (request: AppWindowRequest) => Promise<{ shortcut: boolean }>;
+}
+
+export interface AppWindowRequest {
+  /** On the page's own origin. */
+  readonly url: string;
+  readonly origin: string;
+  /** The desktop shortcut's name, safe as a file name. */
+  readonly shortcut?: string;
+  /** A PNG on the page's origin for the shortcut's icon. */
+  readonly icon?: string;
+}
+
+/**
+ * The URL a page may open in an app window: `path` on its own origin, so a page cannot send
+ * the window anywhere else; undefined for anything that leaves it.
+ */
+export function appWindowUrl(origin: string, path: unknown): string | undefined {
+  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.length > 2048) return undefined;
+  if (/[\s\\]/.test(path)) return undefined;
+  try {
+    const url = new URL(path, origin);
+    return url.origin === origin ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A shortcut's name as a file name: letters, digits, spaces and a few marks, at most 60. */
+export function shortcutName(name: unknown): string | undefined {
+  if (typeof name !== 'string') return undefined;
+  const clean = name
+    .replace(/[^\p{L}\p{N} ()\-_.]/gu, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s.]+|[\s.]+$/g, '')
+    .slice(0, 60);
+  return clean || undefined;
 }
 
 /** A page as the agent's window shows it. */
@@ -116,6 +158,8 @@ const PAIR_TTL_MS = 5 * 60_000;
 const DENY_COOLDOWN_MS = 60_000;
 /** How long a refused connection waits for its first bytes, to answer HTTP with a page. */
 const REFUSE_WAIT_MS = 1000;
+/** A page opens at most one app window this often, so a page cannot flood the screen. */
+const APP_WINDOW_COOLDOWN_MS = 3000;
 
 interface SessionData {
   readonly extension?: false;
@@ -171,7 +215,11 @@ export class Agent {
 
   /** What pages may use now, beyond the network. */
   features(): AgentFeature[] {
-    return [...(this.serial && this.allowSerial ? (['serial', 'serial-signals'] as const) : []), 'serial-tcp'];
+    return [
+      ...(this.serial && this.allowSerial ? (['serial', 'serial-signals'] as const) : []),
+      'serial-tcp',
+      ...(this.options.openApp ? (['app-window'] as const) : []),
+    ];
   }
 
   get port(): number {
@@ -359,6 +407,7 @@ class Session {
   private nextConn = 0;
   private paused = false;
   private disposed = false;
+  private appWindowAt = -Infinity;
 
   constructor(
     private readonly agent: Agent,
@@ -468,6 +517,8 @@ class Session {
         return this.serialSignals(parsed.link, parsed.dtr, parsed.rts);
       case 'serial-close':
         return this.serialClose(parsed.link);
+      case 'app-window':
+        return void this.appWindow(parsed.id, parsed.path, parsed.shortcut, parsed.icon);
       default:
         this.send({ t: 'error', message: `Unknown message "${(parsed as { t: string }).t}".` });
     }
@@ -862,6 +913,28 @@ class Session {
     else {
       record.server.close();
       for (const peer of record.peers) peer.destroy();
+    }
+  }
+
+  // ---- App window: the page's site without the person's extensions
+
+  private async appWindow(id: number, path: unknown, shortcut: unknown, iconPath: unknown): Promise<void> {
+    const openApp = this.agent.options.openApp;
+    if (!openApp) return this.send({ t: 'error', id, message: `This ${APP_NAME} cannot open windows.` });
+    const url = appWindowUrl(this.origin, path);
+    if (!url) return this.send({ t: 'error', id, message: `${String(path)} is not a path on ${short(this.origin)}.` });
+    const now = Date.now();
+    if (now < this.appWindowAt + APP_WINDOW_COOLDOWN_MS) return this.send({ t: 'error', id, message: 'A window is opening already.' });
+    this.appWindowAt = now;
+    const name = shortcutName(shortcut);
+    // A bad icon path costs the shortcut its icon, not the window.
+    const icon = name && iconPath !== undefined ? appWindowUrl(this.origin, iconPath) : undefined;
+    try {
+      const done = await openApp({ url, origin: this.origin, ...(name ? { shortcut: name } : {}), ...(icon ? { icon } : {}) });
+      this.agent.record(`${short(this.origin)} opened in its own window${done.shortcut ? `, with "${name}" on the desktop` : ''}.`);
+      this.send({ t: 'app-window-opened', id, shortcut: done.shortcut });
+    } catch (error) {
+      this.send({ t: 'error', id, message: describe(error) });
     }
   }
 

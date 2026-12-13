@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createSocket } from 'node:dgram';
 import { connect, createServer, type Server } from 'node:net';
-import { Agent } from '../src/agent.js';
+import { Agent, appWindowUrl, shortcutName, type AgentOptions, type AppWindowRequest } from '../src/agent.js';
 import { KahrabaAgent, toWifiNetworks, type LinkedBoard, type SocketLike } from '../src/client.js';
 import { adoptLegacyConfig, ConfigStore } from '../src/config.js';
 import type { ScannedNetwork } from '../src/protocol.js';
@@ -88,7 +88,7 @@ afterEach(async () => {
   cleanup = [];
 });
 
-function startAgent(options: { approved?: boolean; allowLoopback?: boolean } = {}) {
+function startAgent(options: { approved?: boolean; allowLoopback?: boolean; openApp?: AgentOptions['openApp'] } = {}) {
   const codes: string[] = [];
   const config = new ConfigStore();
   if (options.approved !== false) config.approve(ORIGIN);
@@ -99,6 +99,7 @@ function startAgent(options: { approved?: boolean; allowLoopback?: boolean } = {
     log: () => {},
     scan: async () => NETWORKS,
     onPairingCode: (_origin, code) => codes.push(code),
+    ...(options.openApp ? { openApp: options.openApp } : {}),
   }).start();
   cleanup.push(() => agent.stop());
   return { agent, codes, config };
@@ -167,6 +168,57 @@ describe('scan', () => {
       { ssid: 'Home', rssi: -45, channel: 36, bssid: 'AA:00:00:00:00:02', password: 'secret123' },
       { ssid: 'Cafe', rssi: -80 },
     ]);
+  });
+});
+
+describe('app window', () => {
+  it('opens a path on the page’s own origin, with a desktop shortcut', async () => {
+    const opened: AppWindowRequest[] = [];
+    const { agent } = startAgent({
+      openApp: async (request) => {
+        opened.push(request);
+        return { shortcut: true };
+      },
+    });
+    const client = page(agent);
+    await client.connect();
+    expect(client.supports('app-window')).toBe(true);
+    expect(await client.openAppWindow('/editor?window=app', { shortcut: 'Kahraba/Lab: Fast', icon: '/branding/icon.png' })).toEqual({
+      shortcut: true,
+    });
+    expect(opened).toEqual([
+      { url: `${ORIGIN}/editor?window=app`, origin: ORIGIN, shortcut: 'KahrabaLab Fast', icon: `${ORIGIN}/branding/icon.png` },
+    ]);
+    // Once a window opens, the next waits a moment.
+    await expect(client.openAppWindow('/editor')).rejects.toThrow('A window is opening already.');
+  });
+
+  it('refuses a path that leaves the page’s origin', async () => {
+    let calls = 0;
+    const { agent } = startAgent({ openApp: async () => (calls++, { shortcut: false }) });
+    const client = page(agent);
+    await client.connect();
+    for (const path of ['//evil.test/x', 'https://evil.test/', 'editor', '/\\evil.test']) {
+      await expect(client.openAppWindow(path)).rejects.toThrow('is not a path on app.test');
+    }
+    expect(calls).toBe(0);
+  });
+
+  it('is not offered when the agent cannot open windows', async () => {
+    const { agent } = startAgent();
+    const client = page(agent);
+    await client.connect();
+    expect(client.supports('app-window')).toBe(false);
+    await expect(client.openAppWindow('/editor')).rejects.toThrow('Update Kahraba Agent to 0.5');
+  });
+
+  it('keeps URLs on the origin and names safe as files', () => {
+    expect(appWindowUrl(ORIGIN, '/a/b?c=d#e')).toBe(`${ORIGIN}/a/b?c=d#e`);
+    expect(appWindowUrl(ORIGIN, '/../x')).toBe(`${ORIGIN}/x`);
+    expect(appWindowUrl(ORIGIN, '/a b')).toBeUndefined();
+    expect(appWindowUrl(ORIGIN, 42)).toBeUndefined();
+    expect(shortcutName('  ..KahrabaLab (fast)<>|?*.. ')).toBe('KahrabaLab (fast)');
+    expect(shortcutName('\\/:*')).toBeUndefined();
   });
 });
 

@@ -18,6 +18,10 @@
  *     const com = await agent.openSerial('COM5', 9600);  // com.write(bytes), com.onData
  *   }
  *   const tcp = await agent.serveSerial({ port: 7001 }); // tcp.port: pyserial socket://localhost:7001
+ *
+ * A window without the person's extensions (agents from 0.5, on Windows):
+ *
+ *   if (agent.supports('app-window')) await agent.openAppWindow('/editor', { shortcut: 'My app' });
  */
 
 import { APP_NAME, COMMAND } from './brand.js';
@@ -239,6 +243,29 @@ export class KahrabaAgent {
     });
   }
 
+  /**
+   * Opens `path` ("/editor") on this page's own site in a window of its own: a browser profile
+   * of the agent's, without the person's extensions, so nothing else runs in the page (agents
+   * from 0.5, see supports('app-window')). With `shortcut`, also puts a desktop shortcut by
+   * that name which opens the same window; `icon`, a PNG's path on this site, is its icon.
+   * Resolves whether the shortcut was made.
+   */
+  async openAppWindow(path: string, options: { shortcut?: string; icon?: string } = {}): Promise<{ shortcut: boolean }> {
+    if (!this.supports('app-window')) throw new Error(`Update ${APP_NAME} to 0.5 or later.`);
+    const id = this.nextId++;
+    const reply = await this.request(
+      {
+        t: 'app-window',
+        id,
+        path,
+        ...(options.shortcut ? { shortcut: options.shortcut } : {}),
+        ...(options.icon ? { icon: options.icon } : {}),
+      },
+      id,
+    );
+    return { shortcut: reply.t === 'app-window-opened' && reply.shortcut };
+  }
+
   private newSerialId(): number {
     // u16 ids, skipping any still open after a wrap.
     do this.nextSerial = (this.nextSerial % 0xffff) + 1;
@@ -438,6 +465,7 @@ export class KahrabaAgent {
       case 'scan-result':
       case 'serial-ports':
       case 'listening':
+      case 'app-window-opened':
         this.requests.get(message.id)?.resolve(message);
         this.requests.delete(message.id);
         return;

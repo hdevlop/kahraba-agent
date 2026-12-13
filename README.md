@@ -63,6 +63,14 @@ shortcut, an entry in Settings › Apps for uninstalling, and the `kahraba://` l
 The window is Microsoft Edge in app mode, showing a page the agent serves, so it needs no
 browser engine of its own.
 
+**A page in a window of its own** (0.5 and later): a paired page can ask the agent to open its
+own site in Chrome (or Edge, without Chrome) in app mode, in a browser profile the agent keeps
+in `%LOCALAPPDATA%\KahrabaAgent\app-chrome` (or `app-edge`), with extensions turned off. Ad
+blockers and screen recorders installed in the person's own profile then no longer run in
+that page, which keeps a busy page fast. The page can also ask for a desktop shortcut that
+opens the same window, so later it opens with a double click, without the agent. That profile
+has its own sign-ins and site data: the person signs in to the site once there.
+
 | Command line | Effect |
 |---|---|
 | `KahrabaAgent.exe --background` | Start in the tray, without the window. |
@@ -154,6 +162,11 @@ Keep the board running (`runUntil`) as usual. Connections are served between run
   the programs connected; `port` is the one asked for, or a free one when it is taken.
   `link.setSignals({ dtr, rts })` raises or drops a COM port's lines: dropping both for a
   moment, then raising them, resets an Uno into its bootloader, as avrdude does.
+- **`agent.openAppWindow(path, { shortcut, icon })`** (when `agent.supports('app-window')`,
+  the Windows app from 0.5) opens `path` on the page's own origin in a window without
+  extensions. `shortcut` names a desktop shortcut to the same window, and `icon` is a PNG's
+  path on the same origin for its icon. It resolves `{ shortcut }`: whether the shortcut was
+  made. A page opens at most one window every 3 seconds.
 - **`toWifiNetworks(scan, passwords)`** turns scan results into the board's `networks`. The board
   checks passwords against what the page gives it, so ask the person for the password of the
   network the sketch joins.
@@ -166,6 +179,9 @@ Keep the board running (`runUntil`) as usual. Connections are served between run
   Windows may show a firewall prompt the first time.
 - COM ports: a paired page can open any COM port it lists. Turn that off in the app's
   settings, or with `--no-serial`. Serial links served as TCP ports listen on 127.0.0.1 only.
+- App windows: a paired page can open only its own origin, never another site, and at most
+  one window every 3 seconds. The shortcut's name is cleaned to a plain file name, and its
+  icon is fetched from the page's own origin and used only if it is a PNG.
 - Sketches cannot reach this computer's loopback (`localhost`, `127.0.0.1`) unless you pass
   `--allow-loopback`, so a page cannot use the agent to reach services that only listen
   locally. This matches a real ESP32, where `localhost` is the board itself: a broker on this
