@@ -10,6 +10,7 @@
  */
 import { $ } from 'bun';
 import { version } from '../package.json';
+import { fixExeIcon } from './exe-icon.js';
 
 const CLI: Record<string, string> = {
   'windows-x64': 'kahraba-agent-cli-windows-x64.exe',
@@ -29,6 +30,8 @@ if (want('desktop')) {
   console.log('desktop -> bin/KahrabaAgent.exe');
   // The tray thread is a second entry point: workers must be bundled alongside.
   await $`bun build src/desktop/main.ts src/desktop/tray-worker.ts --compile --minify --target=bun-windows-x64 --windows-hide-console --windows-icon=assets/kahraba-agent.ico --windows-title=${'Kahraba Agent'} --windows-publisher=hdevlop --windows-description=${'Kahraba Agent'} --windows-version=${version}.0 --windows-copyright=${'Copyright 2026 hdevlop'} --outfile bin/KahrabaAgent.exe`.quiet();
+  // Bun leaves its own icon group in, which Explorer shows: see exe-icon.ts.
+  fixExeIcon('bin/KahrabaAgent.exe');
 }
 
 for (const [target, file] of Object.entries(CLI)) {
