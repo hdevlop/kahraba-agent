@@ -8,15 +8,18 @@
   "license": "MIT",
   "main": "dist/main.cjs",
   "scripts": {
-    "build": "bun build src/main.ts --target node --format cjs --external electron --external serialport --outfile dist/main.cjs && cp ../assets/kahraba-agent.ico dist/icon.ico",
+    "build": "bun build src/main.ts --target node --format cjs --external electron --external serialport --external electron-updater --outfile dist/main.cjs && cp ../assets/kahraba-agent.ico dist/icon.ico",
     "start": "bun run build && electron .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "dist": "bun run build && electron-builder --win --publish never"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "serialport": "13.0.0"
   },
   "devDependencies": {
     "electron": "^45.8.1",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.9.0"
   },
   "trustedDependencies": [

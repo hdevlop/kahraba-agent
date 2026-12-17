@@ -1,0 +1,77 @@
+# Builds KahrabaLab for Windows (electron/) and puts it in the rolling "desktop" release, where
+# installed apps look for updates (electron/electron-builder.yml) and the site links to
+# https://github.com/hdevlop/kahraba-agent/releases/download/desktop/KahrabaLab-Setup.exe.
+#
+# Release: bump electron/package.json's version, commit, then
+#   git tag desktop-v0.2.0 && git push origin desktop-v0.2.0
+# The "desktop" release is a pre-release, so it never becomes the repository's latest release,
+# which Kahraba Agent's own updates read. Unsigned for now.
+name: Desktop release
+
+on:
+  push:
+    tags: ['desktop-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test
+
+      - name: Install the app's dependencies
+        working-directory: electron
+        run: bun install --frozen-lockfile
+
+      - name: The tag matches the app's version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          version=$(node -p "require('./electron/package.json').version")
+          if [ "desktop-v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match electron/package.json's $version"; exit 1
+          fi
+
+      - name: Build the installer
+        working-directory: electron
+        run: |
+          bun run typecheck
+          bun run dist
+
+      - name: Keep the build
+        uses: actions/upload-artifact@v7
+        with:
+          name: kahrabalab-windows
+          path: |
+            electron/release/KahrabaLab-Setup.exe
+            electron/release/KahrabaLab-Setup.exe.blockmap
+            electron/release/latest.yml
+          if-no-files-found: error
+
+      - name: Publish to the desktop release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#desktop-v}"
+          files=(electron/release/KahrabaLab-Setup.exe electron/release/KahrabaLab-Setup.exe.blockmap electron/release/latest.yml)
+          notes="KahrabaLab for Windows $version: the simulator in its own window, with Kahraba Agent built in. Download KahrabaLab-Setup.exe and run it; installed copies update themselves."
+          if gh release view desktop >/dev/null 2>&1; then
+            gh release upload desktop "${files[@]}" --clobber
+            gh release edit desktop --title "KahrabaLab for Windows $version" --notes "$notes" --prerelease --latest=false
+          else
+            gh release create desktop "${files[@]}" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "KahrabaLab for Windows $version" --notes "$notes"
+          fi

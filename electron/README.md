@@ -27,3 +27,26 @@ What the app does beyond showing the site:
   `kahraba://open` also shows the window.
 
 Its log is `%APPDATA%\KahrabaLab\kahrabalab.log`.
+
+## Installer and updates
+
+```sh
+bun run dist    # release/KahrabaLab-Setup.exe, its .blockmap and latest.yml
+```
+
+The installer is per-user (no admin rights), puts shortcuts on the desktop and in the Start
+menu, and opens the app when done. On its first run the installed app uninstalls the separate
+Kahraba Agent, if there is one, and registers `kahraba://` for itself. Uninstalling removes the
+link and the Start with Windows entry too (`build/installer.nsh`); allowed pages and settings
+stay in `~/.kahraba-agent`.
+
+Updates come from the rolling **desktop** release of this repository: installed apps read
+`latest.yml` there, download the new installer in the background, and ask to restart (or install
+when the app quits). To release, bump `version` in this folder's package.json, commit, and push a
+`desktop-vX.Y.Z` tag: `.github/workflows/desktop-release.yml` builds and uploads. The desktop
+release is a pre-release, so the repository's latest release stays Kahraba Agent's, which its own
+updates read. The download link for the site never changes:
+`https://github.com/hdevlop/kahraba-agent/releases/download/desktop/KahrabaLab-Setup.exe`.
+
+Builds are unsigned for now, so Windows SmartScreen warns on the first run ("More info" > "Run
+anyway").

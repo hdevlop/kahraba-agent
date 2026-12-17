@@ -9,7 +9,8 @@
  *
  * KAHRABALAB_URL=http://localhost:3000 points the window at another KahrabaLab (development).
  */
-import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   app,
@@ -30,11 +31,17 @@ import { adoptLegacyConfig, CONFIG_PATH, ConfigStore, normalizeOrigin, type Sett
 import { DEFAULT_PORT } from '../../src/protocol.js';
 import { version as agentVersion } from '../../package.json';
 import { version } from '../package.json';
+import { startUpdates } from './update.js';
 
 const LAB_ORIGIN = normalizeOrigin(process.env.KAHRABALAB_URL ?? '') ?? LAB_URL;
 const START_URL = new URL(LAB_PATH, LAB_ORIGIN).href;
+const LOCAL = process.env.LOCALAPPDATA ?? join(app.getPath('home'), 'AppData', 'Local');
 /** The separate Kahraba Agent's running instance, which this app asks to step aside. */
-const OLD_AGENT_INSTANCE = join(process.env.LOCALAPPDATA ?? join(app.getPath('home'), 'AppData', 'Local'), 'KahrabaAgent', 'instance.json');
+const OLD_AGENT_INSTANCE = join(LOCAL, 'KahrabaAgent', 'instance.json');
+/** The separate Kahraba Agent, installed: the installed app replaces it. */
+const OLD_AGENT_EXE = join(LOCAL, 'Programs', 'KahrabaAgent', 'KahrabaAgent.exe');
+/** Start with Windows' entry in the registry's Run key (build/installer.nsh removes it too). */
+const LOGIN_ITEM = 'KahrabaLab';
 
 const args = process.argv.slice(1);
 const background = args.includes('--background');
@@ -136,6 +143,32 @@ async function stopOldAgent(): Promise<void> {
       return;
     }
   }
+}
+
+/**
+ * Uninstalls the separate Kahraba Agent, once, when the installed app first runs: the app does
+ * its work now, and two would fight over the port and the kahraba:// link. Its uninstaller stops
+ * it first; its allowed pages and settings stay in ~/.kahraba-agent, which this app reads.
+ */
+async function removeOldAgent(): Promise<void> {
+  if (!app.isPackaged || !existsSync(OLD_AGENT_EXE)) return;
+  writeLog('removing the separate Kahraba Agent');
+  await new Promise<void>((resolve) => {
+    const child = spawn(OLD_AGENT_EXE, ['--uninstall', '--quiet'], { stdio: 'ignore', windowsHide: true });
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve();
+    }, 20_000);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    child.once('exit', done);
+    child.once('error', (error) => {
+      writeLog(`could not remove Kahraba Agent: ${error.message}`);
+      done();
+    });
+  });
 }
 
 /** Another page (in a browser) asks to use the agent: Allow or Deny here, no code to type. */
@@ -308,7 +341,9 @@ function updateTray(): void {
       updateTray();
     },
   });
-  const startWithWindows = app.getLoginItemSettings({ args: ['--background'] }).openAtLogin;
+  const startWithWindows = app
+    .getLoginItemSettings({ args: ['--background'] })
+    .launchItems.some((item) => item.name === LOGIN_ITEM && item.enabled);
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: `Open ${LAB_NAME}`, click: () => showWindow() },
@@ -323,7 +358,7 @@ function updateTray(): void {
         checked: startWithWindows,
         enabled: app.isPackaged,
         click: (item) => {
-          app.setLoginItemSettings({ openAtLogin: item.checked, args: ['--background'] });
+          app.setLoginItemSettings({ openAtLogin: item.checked, args: ['--background'], name: LOGIN_ITEM });
           updateTray();
         },
       },
@@ -344,6 +379,8 @@ async function start(): Promise<void> {
     // No log yet.
   }
   writeLog(`${LAB_NAME} ${version} starting (${LAB_ORIGIN})`);
+  await removeOldAgent();
+  // After removing the old agent, whose uninstaller takes the link away.
   if (app.isPackaged) app.setAsDefaultProtocolClient(LINK_SCHEME);
   // The site can tell it runs in the app (and hide what only a browser needs).
   session.defaultSession.setUserAgent(`${session.defaultSession.getUserAgent()} KahrabaLabDesktop/${version}`);
@@ -365,6 +402,7 @@ async function start(): Promise<void> {
   }
   updateTray();
   if (!background || linkAction(args) === 'open') showWindow();
+  startUpdates({ log: writeLog, window: () => mainWindow });
 }
 
 function quit(): void {
@@ -374,7 +412,8 @@ function quit(): void {
   tray?.destroy();
   tray = undefined;
   const stopped = agent?.stop() ?? Promise.resolve();
-  void Promise.race([stopped, new Promise((resolve) => setTimeout(resolve, 1500))]).then(() => app.exit(0));
+  // app.quit(), not exit(): an update waiting to install does so on the 'quit' event.
+  void Promise.race([stopped, new Promise((resolve) => setTimeout(resolve, 1500))]).then(() => app.quit());
 }
 
 app.on('window-all-closed', () => {

@@ -1,0 +1,35 @@
+# KahrabaLab for Windows: a per-user installer, no admin rights, that opens the app when done.
+# Updates come from the rolling "desktop" release of hdevlop/kahraba-agent (see src/update.ts).
+appId: com.hdevlop.kahrabalab
+productName: KahrabaLab
+copyright: Copyright 2026 hdevlop
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - package.json
+  # serialport's native part for other systems: this is the Windows x64 app.
+  - '!node_modules/@serialport/bindings-cpp/prebuilds/{android-*,darwin-*,linux-*,win32-arm64,win32-ia32}/**'
+asarUnpack:
+  - '**/*.node'
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: ../assets/kahraba-agent.ico
+  executableName: KahrabaLab
+nsis:
+  oneClick: true
+  perMachine: false
+  # The same name every version: the site links to it, and updates find it in latest.yml.
+  artifactName: KahrabaLab-Setup.exe
+  shortcutName: KahrabaLab
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
+  include: build/installer.nsh
+publish:
+  provider: generic
+  url: https://github.com/hdevlop/kahraba-agent/releases/download/desktop
