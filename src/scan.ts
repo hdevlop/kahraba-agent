@@ -1,4 +1,5 @@
 import { percentToDbm, type ScannedNetwork } from './protocol.js';
+import { runProgram } from './run.js';
 
 /**
  * Lists the WiFi networks the computer sees, with the operating system's own tool: netsh on
@@ -31,8 +32,7 @@ export async function scanWifi(platform: NodeJS.Platform = process.platform): Pr
 
 async function run(command: string[]): Promise<{ code: number; out: string }> {
   try {
-    const child = Bun.spawn(command, { stdout: 'pipe', stderr: 'pipe', windowsHide: true });
-    const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    const { code, out, err } = await runProgram(command);
     return { code, out: out || err };
   } catch (error) {
     throw new Error(`Could not run ${command[0]}: ${(error as Error).message}`);

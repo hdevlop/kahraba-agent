@@ -1,17 +1,21 @@
 /**
  * COM ports on Windows: listed from the registry (and named by Plug and Play), opened through
- * kernel32 with bun:ffi. Reads never block: the port is polled on a timer, which a serial line
+ * kernel32 with bun:ffi (loaded on the first open, so Node can import this file for the list).
+ * Reads never block: the port is polled on a timer, which a serial line
  * (at most a few hundred kilobytes a second) keeps well ahead of.
  */
-import { dlopen, FFIType, ptr } from 'bun:ffi';
 import type { SerialPortInfo } from '../protocol.js';
+import { runProgram } from '../run.js';
 import type { SerialBackend, SerialHandle } from './backend.js';
 
-const { i32, u32, ptr: P, i64_fast } = FFIType;
-
-let kernel32: ReturnType<typeof load> | undefined;
-function load() {
-  return dlopen('kernel32.dll', {
+type Ffi = typeof import('bun:ffi');
+let ptr: Ffi['ptr'];
+let kernel32: Awaited<ReturnType<typeof load>> | undefined;
+async function load() {
+  const ffi: Ffi = await import('bun:ffi');
+  ptr = ffi.ptr;
+  const { i32, u32, ptr: P, i64_fast } = ffi.FFIType;
+  return ffi.dlopen('kernel32.dll', {
     CreateFileW: { args: [P, u32, u32, P, u32, u32, i64_fast], returns: i64_fast },
     CloseHandle: { args: [i64_fast], returns: i32 },
     ReadFile: { args: [i64_fast, P, u32, P, P], returns: i32 },
@@ -169,15 +173,7 @@ class WindowsPort implements SerialHandle {
 }
 
 async function run(command: string[], timeoutMs: number): Promise<string> {
-  const child = Bun.spawn(command, { stdout: 'pipe', stderr: 'ignore', windowsHide: true });
-  const timer = setTimeout(() => child.kill(), timeoutMs);
-  try {
-    const text = await new Response(child.stdout).text();
-    await child.exited;
-    return text;
-  } finally {
-    clearTimeout(timer);
-  }
+  return (await runProgram(command, timeoutMs)).out;
 }
 
 /** `reg query HKLM\HARDWARE\DEVICEMAP\SERIALCOMM`: driver device -> COM name. */
@@ -222,26 +218,30 @@ export function describePorts(devices: readonly { device: string; path: string }
   return ports.sort((a, b) => number(a.path) - number(b.path));
 }
 
+/** The COM ports, by the registry, with their Plug and Play names. */
+export async function listWindowsPorts(): Promise<SerialPortInfo[]> {
+  const [registry, pnp] = await Promise.all([
+    run(['reg', 'query', 'HKLM\\HARDWARE\\DEVICEMAP\\SERIALCOMM'], 5000).catch(() => ''),
+    run(
+      [
+        'powershell.exe',
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        "Get-CimInstance Win32_PnPEntity -Filter \"PNPClass='Ports'\" | ForEach-Object { $_.Name }",
+      ],
+      6000,
+    ).catch(() => ''),
+  ]);
+  return describePorts(parseSerialComm(registry), parsePnpNames(pnp));
+}
+
+/** COM ports through kernel32: Bun only (bun:ffi). Under Node, see node.ts. */
 export const windowsSerial: SerialBackend = {
-  async list() {
-    const [registry, pnp] = await Promise.all([
-      run(['reg', 'query', 'HKLM\\HARDWARE\\DEVICEMAP\\SERIALCOMM'], 5000).catch(() => ''),
-      run(
-        [
-          'powershell.exe',
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          "Get-CimInstance Win32_PnPEntity -Filter \"PNPClass='Ports'\" | ForEach-Object { $_.Name }",
-        ],
-        6000,
-      ).catch(() => ''),
-    ]);
-    return describePorts(parseSerialComm(registry), parsePnpNames(pnp));
-  },
+  list: listWindowsPorts,
 
   async open(path, baud) {
-    kernel32 ??= load();
+    kernel32 ??= await load();
     const k = kernel32;
     const name = path.toUpperCase();
     const handle = k.CreateFileW(ptr(wide(`\\\\.\\${name}`)), GENERIC_READ | GENERIC_WRITE, 0, null, OPEN_EXISTING, 0, 0) as number;

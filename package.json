@@ -26,18 +26,22 @@
   "scripts": {
     "start": "bun src/cli.ts",
     "desktop": "bun src/desktop/main.ts --portable",
-    "build": "tsc -p tsconfig.build.json && bun build src/cli.ts --target bun --outfile dist/cli.js",
+    "build": "tsc -p tsconfig.build.json && bun build src/cli.ts --target bun --external serialport --outfile dist/cli.js",
     "compile": "bun scripts/compile.ts",
     "sign": "bun scripts/sign.ts",
     "icon": "bun scripts/make-icon.ts",
     "typecheck": "tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test",
+    "test:node": "bun build tests/node/agent.node.ts --target node --external ws --external serialport --outfile .test-node/agent.node.mjs && node --test .test-node/agent.node.mjs"
   },
   "devDependencies": {
     "@hdevlop/esp32-wasm": "^0.3.0",
     "@types/bun": "latest",
+    "@types/ws": "^8.18.2",
     "qrcode-generator": "^2.0.4",
-    "typescript": "^5.9.0"
+    "serialport": "^13.0.0",
+    "typescript": "^5.9.0",
+    "ws": "^8.23.3"
   },
   "keywords": ["kahrabalab", "esp32", "arduino", "simulator", "agent", "wifi", "bridge", "serial", "com-port"]
 }

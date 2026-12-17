@@ -29,7 +29,7 @@ const want = (name: string) => !wanted.length || wanted.includes(name);
 if (want('desktop')) {
   console.log('desktop -> bin/KahrabaAgent.exe');
   // The tray thread is a second entry point: workers must be bundled alongside.
-  await $`bun build src/desktop/main.ts src/desktop/tray-worker.ts --compile --minify --target=bun-windows-x64 --windows-hide-console --windows-icon=assets/kahraba-agent.ico --windows-title=${'Kahraba Agent'} --windows-publisher=hdevlop --windows-description=${'Kahraba Agent'} --windows-version=${version}.0 --windows-copyright=${'Copyright 2026 hdevlop'} --outfile bin/KahrabaAgent.exe`.quiet();
+  await $`bun build src/desktop/main.ts src/desktop/tray-worker.ts --compile --minify --external serialport --target=bun-windows-x64 --windows-hide-console --windows-icon=assets/kahraba-agent.ico --windows-title=${'Kahraba Agent'} --windows-publisher=hdevlop --windows-description=${'Kahraba Agent'} --windows-version=${version}.0 --windows-copyright=${'Copyright 2026 hdevlop'} --outfile bin/KahrabaAgent.exe`.quiet();
   // Bun leaves its own icon group in, which Explorer shows: see exe-icon.ts.
   fixExeIcon('bin/KahrabaAgent.exe');
 }
@@ -37,5 +37,5 @@ if (want('desktop')) {
 for (const [target, file] of Object.entries(CLI)) {
   if (!want(target)) continue;
   console.log(`bun-${target} -> bin/${file}`);
-  await $`bun build src/cli.ts --compile --minify --target=bun-${target} --outfile bin/${file}`.quiet();
+  await $`bun build src/cli.ts --compile --minify --external serialport --target=bun-${target} --outfile bin/${file}`.quiet();
 }

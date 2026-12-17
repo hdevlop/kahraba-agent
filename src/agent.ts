@@ -3,9 +3,8 @@ import { lookup } from 'node:dns/promises';
 import { connect as netConnect, createServer, isIP, type Server as NetServer, type Socket } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { connect as tlsConnect } from 'node:tls';
-import type { Server, ServerWebSocket } from 'bun';
 import { APP_NAME, COMMAND } from './brand.js';
-import { ConfigStore, normalizeOrigin } from './config.js';
+import { ConfigStore } from './config.js';
 import { isLoopback } from './guard.js';
 import { MqttBroker, type MqttConnection, type MqttPageClient } from './mqtt.js';
 import {
@@ -26,24 +25,11 @@ import {
 } from './protocol.js';
 import { scanWifi } from './scan.js';
 import { systemSerial, validBaud, validComPath, type SerialBackend, type SerialHandle } from './serial/index.js';
+import { startBunServer, type AgentExtension } from './server/bun.js';
+import { startNodeServer } from './server/node.js';
+import { isBun, type AgentServer, type PageHandler, type PageSocket } from './server/types.js';
 
-/**
- * More on the agent's server: the desktop app's window and its control socket. fetch() sees
- * each request first (undefined passes it on); `upgrade` turns it into a WebSocket whose
- * events go to open/message/close.
- */
-export interface AgentExtension {
-  readonly routes?: Record<string, unknown>;
-  fetch?(request: Request, upgrade: (data: unknown) => boolean): Response | undefined | Promise<Response | undefined>;
-  open?(ws: ServerWebSocket<ExtensionData>): void;
-  message?(ws: ServerWebSocket<ExtensionData>, message: string | Buffer): void;
-  close?(ws: ServerWebSocket<ExtensionData>): void;
-}
-
-export interface ExtensionData {
-  readonly extension: true;
-  readonly data: unknown;
-}
+export type { AgentExtension, ExtensionData } from './server/bun.js';
 
 export interface AgentOptions {
   /** The WebSocket port on 127.0.0.1 (default 47321; 0 picks a free one). */
@@ -166,14 +152,6 @@ const REFUSE_WAIT_MS = 1000;
 /** A page opens at most one app window this often, so a page cannot flood the screen. */
 const APP_WINDOW_COOLDOWN_MS = 3000;
 
-interface SessionData {
-  readonly extension?: false;
-  origin: string;
-  session?: Session;
-}
-
-type SocketData = SessionData | ExtensionData;
-
 /** Adapters only this computer reaches: Hyper-V and WSL switches, VMs, Docker. */
 const VIRTUAL_ADAPTER = /vethernet|hyper-v|wsl|virtualbox|vmware|docker|vbox|loopback/i;
 
@@ -206,7 +184,7 @@ export class Agent {
   broker: MqttBroker | undefined;
   /** Something the window shows changed. */
   onChange: (() => void) | undefined;
-  private server: Server<SocketData> | undefined;
+  private server: AgentServer | undefined;
   private scanning: Promise<ScannedNetwork[]> | undefined;
   private readonly activity: ActivityEntry[] = [];
   private readonly denied = new Map<string, number>();
@@ -280,66 +258,53 @@ export class Agent {
     return this.nextSession++;
   }
 
+  /**
+   * Starts serving, under Bun (the tray app, the command line, tests). Under Node, which binds
+   * its port asynchronously, use `listen`.
+   */
   start(): this {
-    const extension = this.options.extension;
-    this.server = Bun.serve<SocketData>({
+    if (!isBun) throw new Error('Under Node, start the agent with await agent.listen().');
+    this.server = startBunServer({ ...this.serverOptions(), extension: this.options.extension });
+    return this;
+  }
+
+  /** Starts serving under Bun or Node; resolves once the port is bound. */
+  async listen(): Promise<this> {
+    if (isBun) return this.start();
+    if (this.options.extension) throw new Error('The agent window extension needs Bun.');
+    this.server = await startNodeServer(this.serverOptions());
+    return this;
+  }
+
+  private serverOptions() {
+    return {
       hostname: '127.0.0.1',
       port: this.options.port ?? DEFAULT_PORT,
-      // No live reloading or error overlays in the window's page.
-      development: false,
-      ...(extension?.routes ? { routes: extension.routes as never } : {}),
-      fetch: async (request, server) => {
-        if (extension?.fetch) {
-          let upgraded = false;
-          const answer = await extension.fetch(request, (data) => (upgraded = server.upgrade(request, { data: { extension: true, data } })));
-          if (upgraded) return undefined;
-          if (answer !== undefined) return answer;
-        }
-        if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
-          return new Response(`${COMMAND} ${this.version}\n`, { headers: { 'content-type': 'text/plain' } });
-        }
-        // Browsers always send Origin with a WebSocket and pages cannot forge it: it is what
-        // pairing approves.
-        const origin = normalizeOrigin(request.headers.get('origin') ?? '');
-        if (!origin) return new Response('Only web pages can connect (no Origin header).', { status: 403 });
-        if (server.upgrade(request, { data: { origin } })) return undefined;
-        return new Response('Expected a WebSocket.', { status: 426 });
-      },
-      websocket: {
-        data: {} as SocketData,
-        maxPayloadLength: 16 * 1024 * 1024,
-        open: (ws) => {
-          if (ws.data.extension) return extension?.open?.(ws as ServerWebSocket<ExtensionData>);
-          const session = new Session(this, ws as ServerWebSocket<SessionData>);
-          ws.data.session = session;
+      hooks: {
+        banner: () => `${COMMAND} ${this.version}\n`,
+        open: (socket: PageSocket): PageHandler => {
+          const session = new Session(this, socket);
           this.sessions.add(session);
           this.changed();
-        },
-        message: (ws, message) => {
-          if (ws.data.extension) return extension?.message?.(ws as ServerWebSocket<ExtensionData>, message);
-          ws.data.session?.receive(message);
-        },
-        drain: (ws) => {
-          if (!ws.data.extension) ws.data.session?.drain();
-        },
-        close: (ws) => {
-          if (ws.data.extension) return extension?.close?.(ws as ServerWebSocket<ExtensionData>);
-          const session = ws.data.session;
-          if (!session) return;
-          session.dispose();
-          this.sessions.delete(session);
-          this.changed();
+          return {
+            message: (message) => session.receive(message),
+            drain: () => session.drain(),
+            close: () => {
+              session.dispose();
+              this.sessions.delete(session);
+              this.changed();
+            },
+          };
         },
       },
-    });
-    return this;
+    };
   }
 
   async stop(): Promise<void> {
     for (const session of this.sessions) session.dispose();
     this.sessions.clear();
     this.broker?.close();
-    await this.server?.stop(true);
+    await this.server?.stop();
     this.server = undefined;
   }
 
@@ -454,13 +419,13 @@ class Session {
 
   constructor(
     private readonly agent: Agent,
-    private readonly ws: ServerWebSocket<SessionData>,
+    private readonly ws: PageSocket,
   ) {
     this.id = agent.newSessionId();
   }
 
   get origin(): string {
-    return this.ws.data.origin;
+    return this.ws.origin;
   }
 
   private get ready(): boolean {
@@ -492,7 +457,7 @@ class Session {
   /** Bytes for the page; when the WebSocket backs up, real sockets pause until it drains. */
   private sendBytes(frame: Uint8Array): void {
     if (this.disposed) return;
-    if (this.ws.send(frame) === -1 && !this.paused) {
+    if (!this.ws.send(frame) && !this.paused) {
       this.paused = true;
       for (const conn of this.conns.values()) conn.socket?.pause();
     }
