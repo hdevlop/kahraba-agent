@@ -19,7 +19,9 @@ export function startUpdates(options: { log: (line: string) => void; window: () 
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.disableDifferentialDownload = true;
-  autoUpdater.logger = { info: (m) => log(`update: ${String(m)}`), warn: (m) => log(`update: ${String(m)}`), error: (m) => log(`update: ${String(m)}`), debug: () => {} };
+  // One line each: electron-updater's errors carry whole HTTP responses.
+  const line = (message: unknown) => log(`update: ${String(message).split('\n')[0]}`);
+  autoUpdater.logger = { info: line, warn: line, error: () => {}, debug: () => {} };
 
   let asked = false;
   autoUpdater.on('update-downloaded', (info) => {
@@ -42,7 +44,7 @@ export function startUpdates(options: { log: (line: string) => void; window: () 
     });
   });
 
-  const check = () => autoUpdater.checkForUpdates().catch((error: Error) => log(`update check failed: ${error.message}`));
+  const check = () => autoUpdater.checkForUpdates().catch((error: Error) => log(`update check failed: ${error.message.split('\n')[0]}`));
   setTimeout(check, FIRST_CHECK_MS);
   setInterval(check, CHECK_EVERY_MS);
 }
