@@ -1,0 +1,25 @@
+{
+  "name": "kahrabalab-desktop",
+  "productName": "KahrabaLab",
+  "version": "0.1.0",
+  "private": true,
+  "description": "KahrabaLab for Windows: the simulator in its own window, with Kahraba Agent built in",
+  "author": "hdevlop",
+  "license": "MIT",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "bun build src/main.ts --target node --format cjs --external electron --external serialport --outfile dist/main.cjs && cp ../assets/kahraba-agent.ico dist/icon.ico",
+    "start": "bun run build && electron .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "serialport": "13.0.0"
+  },
+  "devDependencies": {
+    "electron": "^45.8.1",
+    "typescript": "^5.9.0"
+  },
+  "trustedDependencies": [
+    "electron"
+  ]
+}

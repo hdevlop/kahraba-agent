@@ -1,0 +1,9 @@
+{
+  "//": "typeRoots: the repo's Node types, not the copy Electron brings; two copies clash.",
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "typeRoots": ["../node_modules/@types"],
+    "types": ["bun"]
+  },
+  "include": ["src"]
+}
