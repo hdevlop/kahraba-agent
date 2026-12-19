@@ -341,9 +341,7 @@ function updateTray(): void {
       updateTray();
     },
   });
-  const startWithWindows = app
-    .getLoginItemSettings({ args: ['--background'] })
-    .launchItems.some((item) => item.name === LOGIN_ITEM && item.enabled);
+  const startWithWindows = settings.startWithWindows;
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: `Open ${LAB_NAME}`, click: () => showWindow() },
@@ -358,7 +356,8 @@ function updateTray(): void {
         checked: startWithWindows,
         enabled: app.isPackaged,
         click: (item) => {
-          app.setLoginItemSettings({ openAtLogin: item.checked, args: ['--background'], name: LOGIN_ITEM });
+          config.setSetting('startWithWindows', item.checked);
+          applyStartWithWindows();
           updateTray();
         },
       },
@@ -367,6 +366,15 @@ function updateTray(): void {
       { label: 'Quit', click: () => quit() },
     ]),
   );
+}
+
+/**
+ * Start with Windows, as the settings file keeps it: written again at each start, so the Run
+ * entry follows the app when an update moves it, and comes back if something removed it.
+ */
+function applyStartWithWindows(): void {
+  if (!app.isPackaged) return;
+  app.setLoginItemSettings({ openAtLogin: config.settings().startWithWindows, args: ['--background'], name: LOGIN_ITEM });
 }
 
 // ---- Start and quit
@@ -400,6 +408,7 @@ async function start(): Promise<void> {
         : `${LAB_NAME} could not connect to this computer:\n${(error as Error).message}\nThe simulator still works.`,
     );
   }
+  applyStartWithWindows();
   updateTray();
   if (!background || linkAction(args) === 'open') showWindow();
   startUpdates({ log: writeLog, window: () => mainWindow });

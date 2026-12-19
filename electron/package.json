@@ -1,7 +1,7 @@
 {
-  "name": "kahrabalab-desktop",
+  "name": "KahrabaLab",
   "productName": "KahrabaLab",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "KahrabaLab for Windows: the simulator in its own window, with Kahraba Agent built in",
   "author": "hdevlop",
